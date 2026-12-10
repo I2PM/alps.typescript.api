@@ -1,0 +1,72 @@
+// The API as an application uses it. That the results equal the other libraries' is checked by conformance.test.ts.
+
+import { describe, expect, it } from "vitest";
+import {
+  InvalidIriError,
+  IriHandling,
+  LayerKind,
+  Links,
+  PassDocument,
+  RdfFormat,
+  StandardPass,
+  State,
+  StateKind,
+  Subject,
+  UnreadableDocumentError,
+} from "../src/index.js";
+
+const TTL = `
+@prefix pass: <${StandardPass.NS}> .
+<http://example.org/m#M> a pass:PASSProcessModel ; pass:contains <http://example.org/m#S> .
+<http://example.org/m#S> a pass:FullySpecifiedSubject ; pass:hasModelComponentID "S" ;
+    pass:containsBaseBehavior <http://example.org/m#B> .
+<http://example.org/m#B> a pass:SubjectBaseBehavior ; pass:contains <http://example.org/m#A>, <http://example.org/m#E> .
+<http://example.org/m#A> a pass:DoState ; pass:hasModelComponentID "A" .
+<http://example.org/m#E> a pass:DoState, pass:EndState ; pass:hasModelComponentID "E" .
+<http://example.org/m#T> a pass:DoTransition ; pass:hasSourceState <http://example.org/m#A> ;
+    pass:hasTargetState <http://example.org/m#E> ; pass:belongsTo <http://example.org/m#B> .
+`;
+
+describe("PassDocument", () => {
+  it("parses text and reads links from both ends", async () => {
+    const doc = await PassDocument.parse(TTL, { format: RdfFormat.TURTLE });
+    const subject = doc.elementById("S");
+    expect(subject).toBeInstanceOf(Subject);
+    const a = doc.elementById("A") as State;
+    expect(a.outgoingTransitions.map((t) => t.iri)).toEqual(["http://example.org/m#T"]);
+    expect(a.kind).toBe(StateKind.DO);
+    expect((doc.elementById("E") as State).isEndState).toBe(true);
+    expect(a.hasType(StandardPass.State)).toBe(true);
+  });
+
+  it("refuses invalid IRIs in strict mode and repairs them otherwise", async () => {
+    const xml = `<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+      xmlns:pass="${StandardPass.NS}"><pass:PASSProcessModel rdf:about="http://example.org/SID 1#M"/></rdf:RDF>`;
+    await expect(PassDocument.parse(xml, { iriHandling: IriHandling.STRICT })).rejects.toBeInstanceOf(InvalidIriError);
+    const doc = await PassDocument.parse(xml);
+    expect(doc.processModels.map((m) => m.iri)).toEqual(["http://example.org/SID%201#M"]);
+    expect(doc.loadIssues).toHaveLength(1);
+  });
+
+  it("rejects files that are no RDF", async () => {
+    await expect(PassDocument.parse("<html><body/></html>", { name: "page.xml" })).rejects.toBeInstanceOf(UnreadableDocumentError);
+  });
+
+  it("creates, edits and saves in every format", async () => {
+    const doc = PassDocument.create("http://example.org/new");
+    const layer = doc.createProcessModel("Model").createLayer("Base", LayerKind.BASE);
+    const shop = layer.createSubject("Shop");
+    const sbd = shop.createBaseBehavior("SBD");
+    const a = sbd.createState("A", StateKind.DO);
+    const b = sbd.createState("B", StateKind.DO);
+    b.isEndState = true;
+    sbd.createTransition("AB", a, b);
+    expect(sbd.initialState?.equals(a)).toBe(true);
+    for (const format of [RdfFormat.TURTLE, RdfFormat.N_TRIPLES, RdfFormat.RDF_XML, RdfFormat.JSON_LD]) {
+      const text = await doc.serialize(format, Links.AS_STATED);
+      const again = await PassDocument.parse(text, { format, baseIri: "http://example.org/new" });
+      expect(again.rawGraph.size, format).toBe(doc.rawGraph.size);
+      expect((again.elementById("A") as State).outgoingTransitions.length, format).toBe(1);
+    }
+  });
+});

@@ -1,0 +1,62 @@
+{
+  "name": "alps-typescript-api",
+  "version": "0.1.0-dev.0",
+  "description": "Load, inspect, edit and save subject-oriented process models (PASS) as defined by the Standard PASS and ALPS ontologies. The TypeScript counterpart of alps.java.api and alps.python.api.",
+  "license": "MIT",
+  "author": "Matthes Elstermann",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/I2PM/alps.typescript.api.git"
+  },
+  "keywords": [
+    "PASS",
+    "S-BPM",
+    "ALPS",
+    "subject-oriented",
+    "process model",
+    "ontology",
+    "RDF",
+    "OWL"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "generate": "node tools/generate.mjs"
+  },
+  "dependencies": {
+    "jsonld": "^9.0.0",
+    "jsonld-streaming-parser": "^5.0.2",
+    "n3": "^2.13.12",
+    "rdfxml-streaming-parser": "^3.3.0"
+  },
+  "devDependencies": {
+    "@types/jsonld": "^1.5.15",
+    "@types/n3": "^1.26.6",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

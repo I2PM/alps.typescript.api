@@ -1,0 +1,98 @@
+/**
+ * Finds literals that do not match their datatype (port of alps.java.api's LiteralCheck). Such values are kept
+ * unchanged and only reported, because applications that compute with them would fail.
+ */
+
+import type { Literal, Quad } from "n3";
+import { LoadIssue, LoadIssueKind } from "./issues.js";
+
+const XSD = "http://www.w3.org/2001/XMLSchema#";
+const RDF_LANG_STRING = "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString";
+
+const INTEGER = /^[+-]?[0-9]+$/;
+const DECIMAL = /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)$/;
+const FLOAT = /^([+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?|[+-]?INF|NaN)$/;
+const TIMEZONE = "(Z|[+-](0[0-9]|1[0-3]):[0-5][0-9]|[+-]14:00)?";
+const DATE = "-?([1-9][0-9]{3,}|0[0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])";
+const TIME = "(([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?|24:00:00(\\.0+)?)";
+const PATTERNS: Record<string, RegExp> = {
+  [XSD + "duration"]: /^-?P(?=\d|T\d)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$/,
+  [XSD + "dayTimeDuration"]: /^-?P(?=\d|T\d)(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$/,
+  [XSD + "yearMonthDuration"]: /^-?P(?=\d)(\d+Y)?(\d+M)?$/,
+  [XSD + "decimal"]: DECIMAL,
+  [XSD + "double"]: FLOAT,
+  [XSD + "float"]: FLOAT,
+  [XSD + "boolean"]: /^(true|false|1|0)$/,
+  [XSD + "dateTime"]: new RegExp(`^${DATE}T${TIME}${TIMEZONE}$`),
+  [XSD + "date"]: new RegExp(`^${DATE}${TIMEZONE}$`),
+  [XSD + "time"]: new RegExp(`^${TIME}${TIMEZONE}$`),
+  [XSD + "gYear"]: new RegExp(`^-?([1-9][0-9]{3,}|0[0-9]{3})${TIMEZONE}$`),
+};
+/** Integer types with their inclusive bounds (undefined: unbounded). */
+const INTEGER_TYPES: Record<string, [bigint | undefined, bigint | undefined]> = {
+  [XSD + "integer"]: [undefined, undefined],
+  [XSD + "nonNegativeInteger"]: [0n, undefined],
+  [XSD + "positiveInteger"]: [1n, undefined],
+  [XSD + "nonPositiveInteger"]: [undefined, 0n],
+  [XSD + "negativeInteger"]: [undefined, -1n],
+  [XSD + "long"]: [-(2n ** 63n), 2n ** 63n - 1n],
+  [XSD + "int"]: [-(2n ** 31n), 2n ** 31n - 1n],
+  [XSD + "short"]: [-32768n, 32767n],
+  [XSD + "byte"]: [-128n, 127n],
+  [XSD + "unsignedLong"]: [0n, 2n ** 64n - 1n],
+  [XSD + "unsignedInt"]: [0n, 2n ** 32n - 1n],
+  [XSD + "unsignedShort"]: [0n, 65535n],
+  [XSD + "unsignedByte"]: [0n, 255n],
+};
+
+/** Whether a literal's lexical form is valid for its datatype (datatypes the check does not know are valid). */
+export function isValid(literal: Literal): boolean {
+  const datatype = literal.datatype?.value;
+  if (!datatype || datatype === XSD + "string" || datatype === RDF_LANG_STRING) return true;
+  const value = literal.value;
+  const bounds = INTEGER_TYPES[datatype];
+  if (bounds) {
+    if (!INTEGER.test(value)) return false;
+    const n = BigInt(value);
+    return (bounds[0] === undefined || n >= bounds[0]) && (bounds[1] === undefined || n <= bounds[1]);
+  }
+  const pattern = PATTERNS[datatype];
+  return pattern ? pattern.test(datatype.endsWith("uration") ? value.trim() : value) : true;
+}
+
+/** One issue per distinct (value, datatype), ordered by line. */
+export function checkLiterals(quads: Iterable<Quad>, sourceText: string | undefined): LoadIssue[] {
+  const found = new Map<string, { value: string; datatype: string; property: string; element: string; count: number }>();
+  for (const q of quads) {
+    if (q.object.termType !== "Literal" || isValid(q.object)) continue;
+    const element = q.subject.termType === "NamedNode" ? `<${q.subject.value}>` : "a blank node";
+    const key = JSON.stringify([q.object.value, q.object.datatype.value]);
+    let entry = found.get(key);
+    if (!entry) {
+      found.set(key, entry = { value: q.object.value, datatype: q.object.datatype.value, property: localName(q.predicate.value), element, count: 0 });
+    } else if (element < entry.element) {
+      // name the same element whatever order the graph lists statements in
+      entry.property = localName(q.predicate.value);
+      entry.element = element;
+    }
+    entry.count++;
+  }
+  const issues = [...found.values()].map((f) => new LoadIssue(LoadIssueKind.LITERAL_INVALID, lineOf(sourceText, f.value),
+    f.value, "", f.count, `for ${shortName(f.datatype)} in ${f.property} of ${f.element}`));
+  issues.sort((a, b) => (a.line || 1e9) - (b.line || 1e9) || (a.original < b.original ? -1 : a.original > b.original ? 1 : 0));
+  return issues;
+}
+
+function shortName(datatype: string): string {
+  return datatype.startsWith(XSD) ? "xsd:" + datatype.slice(XSD.length) : `<${datatype}>`;
+}
+
+function localName(iri: string): string {
+  return iri.split(/[#/]/).pop() ?? iri;
+}
+
+function lineOf(text: string | undefined, value: string): number {
+  if (!text || !value) return 0;
+  const at = text.indexOf(value);
+  return at < 0 ? 0 : text.slice(0, at).split("\n").length;
+}

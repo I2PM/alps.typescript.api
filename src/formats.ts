@@ -1,0 +1,107 @@
+/** Reading and writing the four RDF formats. Parsing is asynchronous, as the JavaScript parsers are. */
+
+import { JsonLdParser } from "jsonld-streaming-parser";
+import { Parser as N3Parser, Store, Writer as N3Writer, type Quad } from "n3";
+import { RdfXmlParser } from "rdfxml-streaming-parser";
+import { RdfFormat } from "./issues.js";
+
+/** Parses text in a format into quads. Rejects with the parser's error. */
+export async function parseText(text: string, format: RdfFormat, baseIri: string): Promise<Quad[]> {
+  if (format === RdfFormat.TURTLE || format === RdfFormat.N_TRIPLES) {
+    return new N3Parser({ baseIRI: baseIri, format: format === RdfFormat.TURTLE ? "text/turtle" : "application/n-triples" })
+      .parse(text);
+  }
+  const parser = format === RdfFormat.RDF_XML ? new RdfXmlParser({ baseIRI: baseIri })
+    : new JsonLdParser({ baseIRI: baseIri });
+  const quads: Quad[] = [];
+  await new Promise<void>((resolve, reject) => {
+    parser.on("data", (q: Quad) => quads.push(q));
+    parser.on("error", reject);
+    parser.on("end", () => resolve());
+    parser.write(text);
+    parser.end();
+  });
+  return quads;
+}
+
+/** Turtle and N-Triples by extension; otherwise the content decides ('<' RDF/XML, '[' or '{' JSON-LD). */
+export function detectFormat(name: string, text: string, byName: RdfFormat | undefined): RdfFormat | undefined {
+  if (byName === RdfFormat.TURTLE || byName === RdfFormat.N_TRIPLES) return byName;
+  const start = text.replace(/^﻿/, "").slice(0, 4096);
+  for (const c of start) {
+    if (c === "\0" || c === "￾" || /\s/.test(c)) continue;
+    if (c === "<") return RdfFormat.RDF_XML;
+    if (c === "[" || c === "{") return RdfFormat.JSON_LD;
+    break;
+  }
+  return byName;
+}
+
+/** Writes quads in a format. */
+export async function serialize(store: Store, format: RdfFormat, prefixes: Record<string, string>): Promise<string> {
+  const quads = store.getQuads(null, null, null, null);
+  if (format === RdfFormat.TURTLE || format === RdfFormat.N_TRIPLES) {
+    const writer = new N3Writer(format === RdfFormat.TURTLE ? { prefixes } : { format: "N-Triples" });
+    writer.addQuads(quads);
+    return new Promise((resolve, reject) => writer.end((error, result) => error ? reject(error) : resolve(result ?? "")));
+  }
+  if (format === RdfFormat.JSON_LD) {
+    const jsonld = (await import("jsonld")).default;
+    const writer = new N3Writer({ format: "N-Quads" });
+    writer.addQuads(quads);
+    const nquads = await new Promise<string>((resolve, reject) => writer.end((e, r) => e ? reject(e) : resolve(r ?? "")));
+    const expanded = await jsonld.fromRDF(nquads, { format: "application/n-quads" });
+    return JSON.stringify(expanded, null, 2) + "\n";
+  }
+  return rdfXml(quads, prefixes);
+}
+
+/** A plain RDF/XML serialization: one rdf:Description per subject, properties as elements. */
+function rdfXml(quads: Quad[], prefixes: Record<string, string>): string {
+  const namespaces = new Map<string, string>([["http://www.w3.org/1999/02/22-rdf-syntax-ns#", "rdf"]]);
+  for (const [prefix, ns] of Object.entries(prefixes)) if (prefix && !namespaces.has(ns)) namespaces.set(ns, prefix);
+  const qname = (iri: string): [string, string] => {
+    const cut = Math.max(iri.lastIndexOf("#"), iri.lastIndexOf("/")) + 1;
+    let ns = iri.slice(0, cut);
+    let local = iri.slice(cut);
+    if (!/^[A-Za-z_][\w.-]*$/.test(local)) {
+      // the local part must be an XML name: move characters that are not into the namespace
+      const m = /[A-Za-z_][\w.-]*$/.exec(local);
+      ns = iri.slice(0, iri.length - (m ? m[0].length : 0));
+      local = m ? m[0] : "";
+    }
+    if (!namespaces.has(ns)) namespaces.set(ns, `ns${namespaces.size}`);
+    return [namespaces.get(ns)!, local];
+  };
+  const bySubject = new Map<string, Quad[]>();
+  for (const q of quads) {
+    const key = (q.subject.termType === "BlankNode" ? "_:" : "") + q.subject.value;
+    let list = bySubject.get(key);
+    if (!list) bySubject.set(key, list = []);
+    list.push(q);
+  }
+  const body: string[] = [];
+  for (const [key, list] of [...bySubject].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const about = key.startsWith("_:") ? `rdf:nodeID="${esc(key.slice(2))}"` : `rdf:about="${esc(key)}"`;
+    body.push(`  <rdf:Description ${about}>`);
+    for (const q of list) {
+      const [prefix, local] = qname(q.predicate.value);
+      const name = `${prefix}:${local}`;
+      const o = q.object;
+      if (o.termType === "NamedNode") body.push(`    <${name} rdf:resource="${esc(o.value)}"/>`);
+      else if (o.termType === "BlankNode") body.push(`    <${name} rdf:nodeID="${esc(o.value)}"/>`);
+      else if (o.termType === "Literal") {
+        const attrs = o.language ? ` xml:lang="${esc(o.language)}"`
+          : o.datatype.value !== "http://www.w3.org/2001/XMLSchema#string" ? ` rdf:datatype="${esc(o.datatype.value)}"` : "";
+        body.push(`    <${name}${attrs}>${esc(o.value)}</${name}>`);
+      }
+    }
+    body.push("  </rdf:Description>");
+  }
+  const decls = [...namespaces].map(([ns, p]) => `    xmlns:${p}="${esc(ns)}"`).join("\n");
+  return `<?xml version="1.0" encoding="utf-8"?>\n<rdf:RDF\n${decls}>\n${body.join("\n")}\n</rdf:RDF>\n`;
+}
+
+function esc(s: string): string {
+  return s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}

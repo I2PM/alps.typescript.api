@@ -1,0 +1,334 @@
+/** PASS documents: loading, the inferred graph, element lookup, editing internals and saving. */
+
+import { DataFactory, Store, type Literal, type NamedNode, type Quad, type Term } from "n3";
+import { VIEW_TYPES, PassElement, ProcessModel } from "./elements.js";
+import { detectFormat, parseText, serialize } from "./formats.js";
+import { ONTOLOGY_IRIS } from "./generated/schema.js";
+import { Alps, StandardPass } from "./generated/vocab.js";
+import { hierarchyFor, materialize, withInverseLinks, type Hierarchy } from "./inference.js";
+import { decode, expandInternalEntities, scanJsonLd, scanRdfXml, type ScanResult } from "./iriRepair.js";
+import {
+  InvalidIriError,
+  IriHandling,
+  Links,
+  LoadIssue,
+  RdfFormat,
+  UnreadableDocumentError,
+  formatFromFileName,
+} from "./issues.js";
+import { checkLiterals } from "./literalCheck.js";
+
+const { namedNode, literal, quad } = DataFactory;
+const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+const OWL = "http://www.w3.org/2002/07/owl#";
+const HIERARCHY_PROPERTIES = new Set(["http://www.w3.org/2000/01/rdf-schema#subClassOf",
+  "http://www.w3.org/2000/01/rdf-schema#subPropertyOf", OWL + "inverseOf"]);
+const ELEMENT = StandardPass.PASSProcessModelElement;
+const ID = StandardPass.hasModelComponentID;
+
+type Constructor<E> = abstract new (...args: never[]) => E;
+
+/** Options for loading a document. */
+export interface LoadOptions {
+  /** What to do with invalid IRIs; default REPAIR. */
+  iriHandling?: IriHandling;
+  /** Told about every load issue as it is found. */
+  onIssue?: (issue: LoadIssue) => void;
+}
+
+/**
+ * A PASS document: an RDF graph holding process models and their elements.
+ *
+ * `rawGraph` holds exactly the document's statements; `graph` adds what they entail over the bundled ontologies
+ * (class and property hierarchies, inverse properties). Element views read `graph`; changes go to `rawGraph`, and
+ * `graph` follows them.
+ */
+export class PassDocument {
+  private inferred: Store | undefined;
+  private hierarchyCache: Hierarchy | undefined;
+  private readonly views = new Map<string, PassElement>();
+  private readonly prefixes: Record<string, string>;
+
+  private constructor(private readonly raw: Store, readonly baseIri: string,
+                      readonly loadIssues: readonly LoadIssue[] = [], prefixes: Record<string, string> = {}) {
+    this.prefixes = { pass: StandardPass.NS, alps: Alps.NS, owl: OWL, ...prefixes };
+  }
+
+  // ---------------------------------------------------------------- creating and loading
+
+  /** An empty document whose new elements get IRIs `<base>#<id>`. It declares the two ontologies as imports. */
+  static create(baseIri: string): PassDocument {
+    const base = baseIri.replace(/#$/, "");
+    const raw = new Store();
+    raw.addQuad(quad(namedNode(base), namedNode(RDF_TYPE), namedNode(OWL + "Ontology")));
+    for (const imported of ONTOLOGY_IRIS) raw.addQuad(quad(namedNode(base), namedNode(OWL + "imports"), namedNode(imported)));
+    return new PassDocument(raw, base, [], { "": base + "#" });
+  }
+
+  /**
+   * Parses a document from text or bytes. Without a format, it is taken from the content (and the name, if given):
+   * Turtle and N-Triples by name, RDF/XML and JSON-LD by content, so an .owl file that Protégé saved as JSON-LD is read
+   * correctly. Invalid IRIs are repaired and reported (`loadIssues`), or refused with IriHandling.STRICT.
+   */
+  static async parse(data: string | Uint8Array, options: LoadOptions & { format?: RdfFormat; baseIri?: string; name?: string } = {}):
+    Promise<PassDocument> {
+    const name = options.name ?? "";
+    const baseIri = options.baseIri ?? "urn:alps:document";
+    const text = typeof data === "string" ? data : decodeText(data);
+    const format = options.format ?? detectFormat(name, text, formatFromFileName(name));
+    if (!format) throw new UnreadableDocumentError(`Unknown RDF format: ${name || "(text)"}`);
+    const repair = (options.iriHandling ?? IriHandling.REPAIR) === IriHandling.REPAIR;
+    let scan: ScanResult | undefined;
+    try {
+      if (format === RdfFormat.RDF_XML) scan = scanRdfXml(typeof data === "string" ? data : decode(data), repair);
+      else if (format === RdfFormat.JSON_LD) scan = scanJsonLd(text.replace(/^﻿/, ""), repair);
+    } catch (e) {
+      throw new UnreadableDocumentError(`Not a readable ${format} document: ${name}: ${(e as Error).message}`, { cause: e });
+    }
+    const issues: LoadIssue[] = [...(scan?.issues ?? [])];
+    if (!repair && issues.length) throw new InvalidIriError(issues);
+    const source = format === RdfFormat.RDF_XML ? expandInternalEntities(scan!.text) : scan?.text ?? text;
+    if (format === RdfFormat.RDF_XML) requireQualifiedRoot(source, name);
+    let quads: Quad[];
+    try {
+      quads = await parseText(source, format, baseIri);
+    } catch (e) {
+      throw new UnreadableDocumentError(`Not a readable ${format} document: ${name}: ${(e as Error).message}`, { cause: e });
+    }
+    const raw = new Store(quads.map((q) => quad(q.subject, q.predicate, q.object)));
+    issues.push(...checkLiterals(raw.getQuads(null, null, null, null), source));
+    for (const issue of issues) options.onIssue?.(issue);
+    if (issues.length) console.warn(`Loaded ${name || "a document"} with ${issues.length} issue(s); first: ${issues[0].message}`);
+    const declared = raw.getSubjects(namedNode(RDF_TYPE), namedNode(OWL + "Ontology"), null)
+      .filter((s) => s.termType === "NamedNode").map((s) => s.value).sort();
+    return new PassDocument(raw, declared[0] ?? baseIri, issues);
+  }
+
+  // ---------------------------------------------------------------- reading
+
+  /** The document's own statements, without inferences. Change it only through the element views. */
+  get rawGraph(): Store {
+    return this.raw;
+  }
+
+  /** The document's statements plus inferences over the bundled ontologies (read only). */
+  get graph(): Store {
+    if (!this.inferred) {
+      this.hierarchyCache = hierarchyFor(this.raw);
+      this.inferred = materialize(this.raw, this.hierarchyCache);
+    }
+    return this.inferred;
+  }
+
+  /** @internal */
+  get hierarchy(): Hierarchy {
+    void this.graph;
+    return this.hierarchyCache!;
+  }
+
+  get processModels(): ProcessModel[] {
+    return this.elements(ProcessModel);
+  }
+
+  /** All PASS elements of a kind described in this document, e.g. `elements(Subject)`, sorted by IRI. */
+  elements<E extends PassElement>(kind: Constructor<E> = PassElement as unknown as Constructor<E>): E[] {
+    const result: E[] = [];
+    for (const node of new Set(this.graph.getSubjects(namedNode(RDF_TYPE), namedNode(ELEMENT), null))) {
+      if (node.termType !== "NamedNode" || !this.raw.countQuads(node, null, null, null)) continue;
+      const view = this._view(node.value);
+      if (view instanceof kind) result.push(view);
+    }
+    return result.sort((a, b) => cmp(a.iri, b.iri));
+  }
+
+  /** The element with this IRI, if the document has a PASS element there. */
+  element(iri: string): PassElement | undefined {
+    return this.graph.has(quad(namedNode(iri), namedNode(RDF_TYPE), namedNode(ELEMENT))) ? this._view(iri) : undefined;
+  }
+
+  /** The element whose hasModelComponentID equals the id; with several, the one with the smallest IRI. */
+  elementById(id: string): PassElement | undefined {
+    const found = this.raw.getQuads(null, namedNode(ID), null, null)
+      .filter((q) => q.subject.termType === "NamedNode" && q.object.termType === "Literal" && q.object.value === id)
+      .map((q) => q.subject.value).sort(cmp);
+    return found.length ? this._view(found[0]) : undefined;
+  }
+
+  /** The label of any resource, e.g. a class the model defines (rdfs:label, else hasModelComponentLabel). */
+  labelOf(iri: string): string | undefined {
+    for (const p of ["http://www.w3.org/2000/01/rdf-schema#label", StandardPass.hasModelComponentLabel]) {
+      const labels = this.raw.getObjects(namedNode(iri), namedNode(p), null)
+        .filter((o) => o.termType === "Literal").map((o) => o.value).sort(cmp);
+      if (labels.length) return labels[0];
+    }
+    return undefined;
+  }
+
+  // ---------------------------------------------------------------- editing
+
+  /** Adds a new, empty process model. New elements get the IRI `<base IRI>#<id>`. */
+  createProcessModel(id: string): ProcessModel {
+    return this._createElement(id, StandardPass.PASSProcessModel) as ProcessModel;
+  }
+
+  // ---------------------------------------------------------------- saving
+
+  /**
+   * The document in a format. By default links are written in both directions (see Links); Links.AS_STATED writes
+   * exactly the document's statements.
+   */
+  async serialize(format: RdfFormat, links: Links = Links.BOTH_DIRECTIONS): Promise<string> {
+    const graph = links === Links.BOTH_DIRECTIONS ? withInverseLinks(this.raw, this.hierarchy) : this.raw;
+    return serialize(graph, format, this.prefixes);
+  }
+
+  // ---------------------------------------------------------------- internals for the views
+
+  /** @internal */
+  _view(iri: string): PassElement {
+    let view = this.views.get(iri);
+    if (!view) this.views.set(iri, view = new (this.selectView(iri))(this, iri));
+    return view;
+  }
+
+  private selectView(iri: string): new (doc: PassDocument, iri: string) => PassElement {
+    const graph = this.graph;
+    const node = namedNode(iri);
+    const matching = VIEW_TYPES.filter(([type]) => graph.has(quad(node, namedNode(RDF_TYPE), namedNode(type))));
+    for (const [type, cls] of matching) {
+      if (!matching.some(([other]) => other !== type && this.hierarchy.isSubClassOf(other, type))) return cls;
+    }
+    return PassElement;
+  }
+
+  private changed(typesChanged: boolean): void {
+    this.inferred = undefined;
+    if (typesChanged) this.views.clear();
+  }
+
+  /** @internal */
+  _add(subject: NamedNode, predicate: string, object: Term): void {
+    this.raw.addQuad(quad(subject, namedNode(predicate), object as NamedNode | Literal));
+    this.changed(predicate === RDF_TYPE || HIERARCHY_PROPERTIES.has(predicate));
+  }
+
+  /** @internal */
+  _remove(subject: NamedNode, predicate: string, object: Term): void {
+    this.raw.removeQuad(quad(subject, namedNode(predicate), object as NamedNode | Literal));
+    this.changed(predicate === RDF_TYPE);
+  }
+
+  /**
+   * @internal Removes `subject prop object` (undefined: any) in every form the document states it: directly, with a
+   * sub-property, or in the inverse direction. Otherwise the inference would bring it back.
+   */
+  _removeLinks(subjectIri: string | undefined, prop: string, object: Term | undefined): void {
+    const hierarchy = this.hierarchy;
+    const subject = subjectIri === undefined ? null : namedNode(subjectIri);
+    const obj = object ?? null;
+    const predicates = new Set(this.raw.getPredicates(null, null, null).map((p) => p.value));
+    for (const stated of predicates) {
+      for (const [entailed, inverse] of hierarchy.entailed(stated)) {
+        if (entailed !== prop) continue;
+        if (!inverse) {
+          this.raw.removeQuads(this.raw.getQuads(subject, namedNode(stated), obj as never, null));
+        } else if (obj?.termType !== "Literal") {
+          this.raw.removeQuads(this.raw.getQuads(obj as never, namedNode(stated), subject, null));
+        }
+      }
+    }
+    this.changed(false);
+  }
+
+  /** @internal */
+  _newIri(id: string): string {
+    const local = [...id].map((c) => (/[\p{L}\p{N}_.-]/u.test(c) ? c : "_")).join("");
+    const base = this.baseIri.endsWith("#") || this.baseIri.endsWith("/") ? this.baseIri : this.baseIri + "#";
+    return base + local;
+  }
+
+  /** @internal `base` itself if no element has its IRI yet, else `base_2`, `base_3` and so on. */
+  _freshId(base: string): string {
+    let id = base;
+    for (let n = 2; this.mentions(this._newIri(id)); n++) id = `${base}_${n}`;
+    return id;
+  }
+
+  private mentions(iri: string): boolean {
+    const node = namedNode(iri);
+    return this.raw.countQuads(node, null, null, null) + this.raw.countQuads(null, node, null, null)
+      + this.raw.countQuads(null, null, node, null) > 0;
+  }
+
+  /** @internal A new element with the given type and hasModelComponentID. */
+  _createElement(id: string, typeIri: string): PassElement {
+    const node = namedNode(this._newIri(id));
+    if (this.raw.countQuads(node, null, null, null)) throw new Error(`An element with IRI ${node.value} already exists`);
+    this.raw.addQuad(quad(node, namedNode(RDF_TYPE), namedNode(OWL + "NamedIndividual")));
+    this.raw.addQuad(quad(node, namedNode(RDF_TYPE), namedNode(typeIri)));
+    this.raw.addQuad(quad(node, namedNode(ID), literal(id)));
+    this.changed(true);
+    return this._view(node.value);
+  }
+
+  /** @internal Removes an element, the parts only it contains and its dependents, and every statement about them. */
+  _delete(element: PassElement): void {
+    const outside = new Set(element._ancestors().map((e) => e.iri));
+    const doomed = new Map<string, PassElement>([[element.iri, element]]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const d of [...doomed.values()]) {
+        for (const dependent of d._dependents()) {
+          if (!doomed.has(dependent.iri)) {
+            doomed.set(dependent.iri, dependent);
+            changed = true;
+          }
+        }
+        for (const part of d._parts()) {
+          if (doomed.has(part.iri) || outside.has(part.iri)) continue;
+          if (part.containers.every((c) => doomed.has(c.iri) || outside.has(c.iri))) {
+            doomed.set(part.iri, part);
+            changed = true;
+          }
+        }
+      }
+    }
+    for (const iri of doomed.keys()) {
+      const node = namedNode(iri);
+      this.raw.removeQuads(this.raw.getQuads(node, null, null, null));
+      this.raw.removeQuads(this.raw.getQuads(null, null, node, null));
+    }
+    this.changed(true);
+  }
+}
+
+/**
+ * RDF/XML needs a namespaced root element (rdf:RDF or a typed node); a parser could otherwise read any other XML file,
+ * such as an HTML export, as an empty model.
+ */
+function requireQualifiedRoot(text: string, name: string): void {
+  let rest = text.replace(/^﻿/, "");
+  for (;;) {
+    rest = rest.trimStart();
+    if (rest.startsWith("<?")) rest = rest.slice(rest.indexOf("?>") + 2);
+    else if (rest.startsWith("<!--")) rest = rest.slice(rest.indexOf("-->") + 3);
+    else if (rest.startsWith("<!DOCTYPE")) {
+      const bracket = rest.indexOf("[");
+      const close = rest.indexOf(">");
+      rest = rest.slice(bracket >= 0 && bracket < close ? rest.indexOf("]>") + 2 : close + 1);
+    } else break;
+  }
+  const tag = /^<([^\s/>]+)([^>]*)>/.exec(rest);
+  if (tag && !tag[1].includes(":") && !/\sxmlns\s*=/.test(tag[2])) {
+    throw new UnreadableDocumentError(`Not a readable RDF_XML document: ${name}: the root element <${tag[1]}> has no namespace`);
+  }
+}
+
+function decodeText(data: Uint8Array): string {
+  return new TextDecoder("utf-8").decode(data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf ? data.subarray(3) : data);
+}
+
+function cmp(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
