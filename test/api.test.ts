@@ -87,3 +87,18 @@ describe("validation", () => {
     expect(doc.validate(ValidationOptions.defaults().disable(rule)).ofRule(rule)).toHaveLength(0);
   });
 });
+
+describe("snapshots", () => {
+  it("copies the model into linked, immutable objects", async () => {
+    const { DayTimeDuration } = await import("../src/index.js");
+    const doc = await PassDocument.parse(TTL, { format: RdfFormat.TURTLE });
+    const snap = doc.processModels[0].snapshot();
+    const a = snap.subject("S")!.baseBehavior!.state("A")!;
+    expect(a.outgoingTransitions[0].target?.id).toBe("E");
+    expect(snap.size).toBe(5);
+    expect(() => { (a as { kind: unknown }).kind = StateKind.SEND; }).toThrow();
+    expect(DayTimeDuration.parse("P1DT2H30M")?.toString()).toBe("PT26H30M");
+    expect(DayTimeDuration.parse("PT1.5S")?.milliseconds).toBe(1500);
+    expect(DayTimeDuration.parse("P1M")).toBeUndefined();
+  });
+});

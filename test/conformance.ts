@@ -45,6 +45,7 @@ export async function modelFiles(path: string): Promise<Map<string, string>> {
   return new Map([
     ["load-issues.txt", text(doc.loadIssues.map((i) => `${i.kind} ${i.line} ${i.occurrences} | ${oneLine(i.message)}`))],
     ["reading.txt", text(reading(doc))],
+    ["snapshot.txt", text(doc.processModels.flatMap(snapshot))],
     ["validation.txt", text(doc.validate().issues.map((i) => `${i.severity} ${i.rule} ${i.elementIri} | ${oneLine(i.message)}`))],
   ]);
 }
@@ -75,6 +76,30 @@ export function reading(doc: PassDocument): string[] {
     for (const ms of m.messageSpecifications) out.push(`  message ${ms.iri}${label(ms)}`);
     for (const x of m.messageExchanges) {
       out.push(`  exchange ${x.iri} sender=${iri(x.sender)} receiver=${iri(x.receiver)} message=${iri(x.messageType)}`);
+    }
+  }
+  return out;
+}
+
+export function snapshot(model: ProcessModel): string[] {
+  const snap = model.snapshot();
+  const out = [`snapshot ${model.iri} size=${snap.size} start=${iris(snap.startSubjects)}`];
+  for (const s of snap.subjects) {
+    out.push(`  subject ${s.iri} kind=${s.kind} base=${iri(s.baseBehavior)} behaviors=${iris(s.behaviors)}`
+      + ` in=${iris(s.incomingMessageExchanges)} out=${iris(s.outgoingMessageExchanges)} refs=${iri(s.referencedSubject)}`);
+    for (const b of s.behaviors) {
+      out.push(`    behavior ${b.iri} initial=${iri(b.initialState)} ends=${iris(b.endStates)}`
+        + ` states=${b.states.length} transitions=${b.transitions.length}`);
+      for (const st of b.states) {
+        out.push(`      state ${st.iri} containing=${iri(st.containingState)} inner=${iris(st.innerStates)}`
+          + ` initialInner=${iri(st.initialInnerState)} out=${iris(st.outgoingTransitions)} in=${iris(st.incomingTransitions)}`);
+      }
+      for (const t of b.transitions) {
+        out.push(`      transition ${t.iri} source=${iri(t.source)} target=${iri(t.target)} message=${iri(t.messageType)}`
+          + ` partner=${iri(t.partner)} exchange=${iri(t.messageExchange)} duration=${t.timeoutDuration?.toString() ?? "-"}`);
+        if (t.isSend) out.push(`        receives=${iris(snap.matchingReceives(t))}`);
+        if (t.isReceive) out.push(`        sends=${iris(snap.matchingSends(t))}`);
+      }
     }
   }
   return out;
@@ -162,11 +187,11 @@ function label(e: PassElement): string {
   return l === undefined ? "" : ` "${oneLine(l)}"`;
 }
 
-function iri(e: PassElement | undefined): string {
+function iri(e: { iri: string } | undefined): string {
   return e?.iri ?? "-";
 }
 
-function iris(list: PassElement[]): string {
+function iris(list: readonly { iri: string }[]): string {
   return "[" + list.map((e) => e.iri).sort().join(",") + "]";
 }
 

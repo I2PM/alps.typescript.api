@@ -12,6 +12,7 @@
 import { DataFactory, type Literal, type NamedNode, type Term } from "n3";
 import { Alps, StandardPass as SP } from "./generated/vocab.js";
 import type { PassDocument } from "./document.js";
+import { ProcessSnapshot } from "./snapshot.js";
 
 const { namedNode, literal } = DataFactory;
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -439,6 +440,11 @@ export class ProcessModel extends InteractionContainer {
 
   get startSubjects(): Subject[] {
     return union(this._objects(SP.hasStartSubject, Subject), this.subjects.filter((s) => s.isStartSubject));
+  }
+
+  /** An immutable plain copy of this model for fast runtime use (see ProcessSnapshot). */
+  snapshot(): ProcessSnapshot {
+    return new ProcessSnapshot(this);
   }
 
   /** Adds a new layer to this model. */

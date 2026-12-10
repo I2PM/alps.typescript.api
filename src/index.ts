@@ -29,6 +29,17 @@ export {
 } from "./elements.js";
 export { Alps, StandardPass } from "./generated/vocab.js";
 export {
+  DayTimeDuration,
+  ElementSnapshot,
+  MessageExchangeSnapshot,
+  MessageSpecificationSnapshot,
+  ProcessSnapshot,
+  StateSnapshot,
+  SubjectBehaviorSnapshot,
+  SubjectSnapshot,
+  TransitionSnapshot,
+} from "./snapshot.js";
+export {
   Check,
   Severity,
   ValidationIssue,
