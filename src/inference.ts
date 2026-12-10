@@ -26,7 +26,6 @@ export class Hierarchy {
   readonly superProperties: Map<string, Set<string>>;
   readonly inverses: Map<string, Set<string>>;
   private readonly entailedCache = new Map<string, Entailment[]>();
-  private entailersIndex: Map<string, Entailment[]> | undefined;
 
   constructor(statements: Iterable<readonly [string, string, string]>) {
     const subClass = new Map<string, Set<string>>();
@@ -72,27 +71,6 @@ export class Hierarchy {
       this.entailedCache.set(prop, result);
     }
     return result;
-  }
-
-  /**
-   * The reverse of `entailed`: every way a statement of `prop` can follow from a stated one. [q, false]: `a q b` gives
-   * `a prop b`; [q, true]: `b q a` gives it. Includes [prop, false].
-   */
-  entailers(prop: string): readonly Entailment[] {
-    if (!this.entailersIndex) {
-      const index = new Map<string, Entailment[]>();
-      const known = new Set<string>([...this.superProperties.keys(), ...this.inverses.keys()]);
-      for (const sups of this.superProperties.values()) for (const p of sups) known.add(p);
-      for (const q of known) {
-        for (const [p, inverse] of this.entailed(q)) {
-          let list = index.get(p);
-          if (!list) index.set(p, list = []);
-          list.push([q, inverse]);
-        }
-      }
-      this.entailersIndex = index;
-    }
-    return this.entailersIndex.get(prop) ?? [[prop, false]];
   }
 }
 
@@ -155,8 +133,8 @@ export function conclusions(q: Quad, hierarchy: Hierarchy): Quad[] {
  * Takes statements that were removed from the document out of an inferred graph, with what they entailed, but keeps
  * every conclusion that a remaining statement still entails (a receive state that stops being the initial state is
  * still a state). As each conclusion follows from a single statement, the statements that could still support it are
- * few and found by index: the other types of the same element, or the same link stated with another property or in
- * the other direction. `raw` is the document after the removal. Not for hierarchy statements.
+ * few and found by index: the other types of the same element, or the links stated between the same two elements in
+ * either direction. `raw` is the document after the removal. Not for hierarchy statements.
  */
 export function withdraw(removed: Iterable<Quad>, raw: Store, hierarchy: Hierarchy, inferred: Store): void {
   for (const q of removed) {
@@ -175,14 +153,11 @@ function supported(c: Quad, raw: Store, hierarchy: Hierarchy): boolean {
     }
     return false;
   }
-  for (const [q, inverse] of hierarchy.entailers(c.predicate.value)) {
-    if (!inverse) {
-      if (raw.has(makeQuad(c.subject, namedNode(q), c.object))) return true;
-    } else if (c.object.termType !== "Literal" && raw.has(makeQuad(c.object as never, namedNode(q), c.subject as never))) {
-      return true;
-    }
-  }
-  return false;
+  // the links the document states between the two elements (usually one or two), in either direction
+  const p = c.predicate.value;
+  const implies = (q: Term, inverse: boolean) => hierarchy.entailed(q.value).some(([e, inv]) => e === p && inv === inverse);
+  if (raw.getPredicates(c.subject, c.object, null).some((q) => implies(q, false))) return true;
+  return c.object.termType !== "Literal" && raw.getPredicates(c.object, c.subject, null).some((q) => implies(q, true));
 }
 
 /**
