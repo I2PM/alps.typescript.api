@@ -13,6 +13,7 @@ import {
   StateKind,
   Subject,
   UnreadableDocumentError,
+  sisi,
 } from "../src/index.js";
 
 const TTL = `
@@ -100,5 +101,39 @@ describe("snapshots", () => {
     expect(DayTimeDuration.parse("P1DT2H30M")?.toString()).toBe("PT26H30M");
     expect(DayTimeDuration.parse("PT1.5S")?.milliseconds).toBe(1500);
     expect(DayTimeDuration.parse("P1M")).toBeUndefined();
+  });
+});
+
+describe("sisi", () => {
+  const ALPS = "http://www.imi.kit.edu/abstract-pass-ont#";
+  const SISI_TTL = `
+@prefix pass: <${StandardPass.NS}> .
+@prefix alps: <${ALPS}> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+<http://example.org/m#M> a pass:PASSProcessModel ; pass:contains <http://example.org/m#S> .
+<http://example.org/m#S> a pass:FullySpecifiedSubject ; pass:hasModelComponentID "S" ;
+    pass:containsBaseBehavior <http://example.org/m#B> .
+<http://example.org/m#B> a pass:SubjectBaseBehavior ; pass:contains <http://example.org/m#A>, <http://example.org/m#E> .
+<http://example.org/m#A> a pass:DoState, pass:InitialStateOfBehavior ; pass:hasModelComponentID "A" ;
+    alps:hasSimpleSimDurationMeanValue "PT2H"^^xsd:dayTimeDuration .
+<http://example.org/m#E> a pass:DoState, pass:EndState ; pass:hasModelComponentID "E" ;
+    alps:hasSimpleSimDurationMeanValue "PT30M"^^xsd:dayTimeDuration .
+<http://example.org/m#T> a pass:DoTransition ; pass:hasSourceState <http://example.org/m#A> ;
+    pass:hasTargetState <http://example.org/m#E> ; pass:belongsTo <http://example.org/m#B> .
+`;
+
+  it("adds up a sequence of states and reports it", async () => {
+    const doc = await PassDocument.parse(SISI_TTL, { format: RdfFormat.TURTLE });
+    const result = sisi.runSisi(doc.processModels[0]);
+    const s = result.subject("S")!;
+    expect(s.simulated).toBe(true);
+    expect(s.activeDuration.meanHours).toBe(2.5);
+    expect(s.activeDuration.known).toBe(true);
+    expect([...s.endStateChances]).toEqual([["E", 1]]);
+    expect(sisi.subjectsCsv(result).split("\n")[1]).toMatch(/^S;true;true;true;true;2\.50;0\.00;2\.50;2\.50;/);
+    expect(sisi.endStatesCsv(result)).toBe("subject;endState;chance\nS;E;1.0000\n");
+    // a snapshot gives the same times; settings can be changed
+    const again = sisi.runSisi(doc.processModels[0].snapshot(), new sisi.SiSiSettings().withMaxRecursionDepth(1));
+    expect(again.subject("S")!.activeDuration).toEqual(s.activeDuration);
   });
 });

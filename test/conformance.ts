@@ -12,6 +12,7 @@ import {
   SubjectKind,
   TransitionKind,
   UnreadableDocumentError,
+  sisi,
   type InteractionContainer,
   type MessageExchange,
   type MessageSpecification,
@@ -42,12 +43,25 @@ export async function modelFiles(path: string): Promise<Map<string, string>> {
     if (e instanceof UnreadableDocumentError) return new Map([["reading.txt", "unreadable\n"]]);
     throw e;
   }
-  return new Map([
+  const files = new Map([
     ["load-issues.txt", text(doc.loadIssues.map((i) => `${i.kind} ${i.line} ${i.occurrences} | ${oneLine(i.message)}`))],
     ["reading.txt", text(reading(doc))],
     ["snapshot.txt", text(doc.processModels.flatMap(snapshot))],
     ["validation.txt", text(doc.validate().issues.map((i) => `${i.severity} ${i.rule} ${i.elementIri} | ${oneLine(i.message)}`))],
   ]);
+  const models = [...doc.processModels].sort((a, b) => (a.iri < b.iri ? -1 : a.iri > b.iri ? 1 : 0));
+  for (const m of models) {
+    const folder = models.length === 1 ? "sisi" : "sisi-" + local(m.id || m.iri).replace(/[^A-Za-z0-9_-]/g, "_");
+    const result = sisi.runSisi(m);
+    files.set(`${folder}/subjects.csv`, sisi.subjectsCsv(result));
+    files.set(`${folder}/end-states.csv`, sisi.endStatesCsv(result));
+    files.set(`${folder}/findings.csv`, sisi.findingsCsv(result));
+  }
+  return files;
+}
+
+function local(name: string): string {
+  return name.slice(Math.max(name.lastIndexOf("#"), name.lastIndexOf("/")) + 1);
 }
 
 export function reading(doc: PassDocument): string[] {

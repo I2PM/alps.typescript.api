@@ -7,13 +7,13 @@ counterpart of [alps.java.api](https://github.com/I2PM/alps.java.api) and
 [alps.python.api](https://github.com/I2PM/alps.python.api), built on [N3.js](https://github.com/rdfjs/N3.js).
 
 > **Status: in development (0.1.0-dev.0), not released.** Loading, inference, the typed views, editing, saving,
-> validation and snapshots work, and give exactly the results of the reference on the shared conformance suite and
-> on 30 real models. Not there yet: SiSi. The API may still change.
+> validation, snapshots and SiSi work, and give exactly the results of the reference on the shared conformance suite
+> and on 30 real models. The API may still change.
 
 ## Quick start
 
 ```ts
-import { loadDocument, saveDocument, Check, StateKind, ValidationOptions } from "alps-typescript-api/node";
+import { loadDocument, saveDocument, sisi, Check, StateKind, ValidationOptions } from "alps-typescript-api/node";
 
 const doc = await loadDocument("order-process.owl");     // RDF/XML, JSON-LD, Turtle, N-Triples
 
@@ -48,6 +48,10 @@ for (const t of snap.subject("Shop")?.baseBehavior?.transitions ?? []) {
   console.log(t.name, t.source?.name, "->", t.target?.name, t.timeoutDuration?.milliseconds);
 }
 
+// SiSi (SimpleSim): times, chances, costs and modelling findings, as in the Visio add-in and alps-sisi
+const result = sisi.runSisi(doc.processModels[0]);
+console.log(result.report());
+
 await saveDocument(doc, "out.owl");                       // links in both directions; { links: Links.AS_STATED }
 ```
 
@@ -73,6 +77,9 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
   features the shapes use are evaluated directly, so no SHACL engine is needed and validation is synchronous.
 - Snapshots (`model.snapshot()`): frozen copies of a model whose objects point to each other directly, without RDF
   or lookups, with matching sends and receives and timeouts as durations read like Java's `Duration`.
+- SiSi (experimental, like its Java and Python ports): the model check and time/chance simulation of the ALPS
+  Visio add-in, with reports as text and CSV. Java's number formatting and arithmetic are reproduced, so the numbers
+  agree to the last digit.
 - `StandardPass` and `Alps`: the IRIs of all ontology terms, named as in Java and Python.
 - What the library needs from the ontologies is generated into the package (`npm run generate`), so nothing is
   parsed at startup.
@@ -81,10 +88,9 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
 
 `test/conformance.test.ts` checks the library against the shared conformance suite,
 [alps.conformance](https://github.com/I2PM/alps.conformance) (found next to this project or through
-`ALPS_CONFORMANCE`): how every model reads, its load issues, its validation findings, its snapshot, and the
-statements every editing scenario saves. `test/realModels.test.ts` does the same for folders of real models (see the comment in the
-file); on 2026-12-10 all 30 real models read, validate and snapshot the same as in Java. SiSi results are compared
-once SiSi is ported.
+`ALPS_CONFORMANCE`): how every model reads, its load issues, its validation findings, its snapshot, its SiSi
+reports, and the statements every editing scenario saves. `test/realModels.test.ts` does the same for folders of real models (see the comment in the
+file); on 2026-12-10 all 30 real models read, validate, snapshot and simulate the same as in Java.
 
 ## Development
 
