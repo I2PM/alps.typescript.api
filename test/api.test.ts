@@ -261,3 +261,37 @@ describe("sisi", () => {
     expect(again.subject("S")!.activeDuration).toEqual(s.activeDuration);
   });
 });
+
+describe("incremental inference", () => {
+  it("keeps the inferences equal to a full recomputation, and editing stays fast", async () => {
+    const { materialize } = await import("../src/inference.js");
+    const doc = PassDocument.create("http://example.org/incremental");
+    const layer = doc.createProcessModel("M").createLayer("L", LayerKind.BASE);
+    const shop = layer.createSubject("Shop");
+    const clerk = layer.createSubject("Clerk");
+    const order = layer.createMessageSpecification("Order");
+    const sbd = shop.createBaseBehavior("SBD");
+    const started = Date.now();
+    let prev: State | undefined;
+    for (let i = 0; i < 500; i++) {
+      const s = sbd.createState("S" + i, i % 3 === 0 ? StateKind.SEND : StateKind.DO);
+      if (prev) {
+        const t = sbd.createTransition("T" + i, prev, s);
+        if (prev.kind === StateKind.SEND) t.setMessage(clerk, order);
+      }
+      prev = s;
+      void sbd.states; // read between edits, as building code does
+    }
+    prev!.isEndState = true;
+    sbd.states[1].delete(); // a removal: recomputed
+    sbd.createState("After", StateKind.DO);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    const fresh = materialize(doc.rawGraph, doc.hierarchy);
+    const key = (q: { subject: { value: string }; predicate: { value: string }; object: { value: string; termType: string } }) =>
+      `${q.subject.value} ${q.predicate.value} ${q.object.termType}:${q.object.value}`;
+    const actual = new Set(doc.graph.getQuads(null, null, null, null).map(key));
+    const expected = new Set(fresh.getQuads(null, null, null, null).map(key));
+    expect(actual.size).toBe(expected.size);
+    for (const k of expected) expect(actual.has(k), k).toBe(true);
+  });
+});

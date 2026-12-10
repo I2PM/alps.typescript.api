@@ -5,7 +5,7 @@ import { VIEW_TYPES, PassElement, ProcessModel } from "./elements.js";
 import { detectFormat, parseText, serialize } from "./formats.js";
 import { ONTOLOGY_IRIS } from "./generated/schema.js";
 import { Alps, StandardPass } from "./generated/vocab.js";
-import { hierarchyFor, materialize, withInverseLinks, type Hierarchy } from "./inference.js";
+import { hierarchyFor, inferFrom, materialize, withInverseLinks, type Hierarchy } from "./inference.js";
 import { decode, expandInternalEntities, scanJsonLd, scanRdfXml, type ScanResult } from "./iriRepair.js";
 import {
   InvalidIriError,
@@ -137,17 +137,13 @@ export class PassDocument {
 
   /** The document's statements plus inferences over the bundled ontologies (read only). */
   get graph(): Store {
-    if (!this.inferred) {
-      this.hierarchyCache = hierarchyFor(this.raw);
-      this.inferred = materialize(this.raw, this.hierarchyCache);
-    }
+    if (!this.inferred) this.inferred = materialize(this.raw, this.hierarchy);
     return this.inferred;
   }
 
-  /** @internal */
+  /** @internal The class and property hierarchies: the ontologies' plus the document's own hierarchy statements. */
   get hierarchy(): Hierarchy {
-    void this.graph;
-    return this.hierarchyCache!;
+    return this.hierarchyCache ??= hierarchyFor(this.raw);
   }
 
   get processModels(): ProcessModel[] {
@@ -272,24 +268,38 @@ export class PassDocument {
     return PassElement;
   }
 
-  /** Every change of the raw statements through the views ends here. */
-  private changed(typesChanged: boolean): void {
+  /**
+   * Every change of the raw statements through the views ends here. `keepInferences`: the inferred graph was brought
+   * up to date already (an added statement); otherwise it is recomputed when it is next read.
+   */
+  private changed(typesChanged: boolean, keepInferences = false): void {
     this.revisionCount++;
     this.sizeAtRevision = this.raw.size;
-    this.inferred = undefined;
+    if (!keepInferences) this.inferred = undefined;
     if (typesChanged) this.views.clear();
   }
 
   /** @internal */
   _add(subject: NamedNode, predicate: string, object: Term): void {
-    this.raw.addQuad(quad(subject, namedNode(predicate), object as NamedNode | Literal));
-    this.changed(predicate === RDF_TYPE || HIERARCHY_PROPERTIES.has(predicate));
+    const statement = quad(subject, namedNode(predicate), object as NamedNode | Literal);
+    if (this.raw.has(statement)) return;
+    this.raw.addQuad(statement);
+    // An added statement only adds what it entails itself, so the inferences are extended instead of recomputed;
+    // hierarchy statements change the hierarchy itself and need the full recomputation.
+    const hierarchyChanged = HIERARCHY_PROPERTIES.has(predicate);
+    if (hierarchyChanged) this.hierarchyCache = undefined;
+    const incremental = this.inferred !== undefined && !hierarchyChanged;
+    if (incremental) inferFrom(statement, this.hierarchy, this.inferred!);
+    this.changed(predicate === RDF_TYPE || hierarchyChanged, incremental);
   }
 
-  /** @internal */
+  /** @internal Removals recompute the inferences (when next read): what a removed statement entailed may still follow from others. */
   _remove(subject: NamedNode, predicate: string, object: Term): void {
-    this.raw.removeQuad(quad(subject, namedNode(predicate), object as NamedNode | Literal));
-    this.changed(predicate === RDF_TYPE);
+    const statement = quad(subject, namedNode(predicate), object as NamedNode | Literal);
+    if (!this.raw.has(statement)) return;
+    this.raw.removeQuad(statement);
+    if (HIERARCHY_PROPERTIES.has(predicate)) this.hierarchyCache = undefined;
+    this.changed(predicate === RDF_TYPE || HIERARCHY_PROPERTIES.has(predicate));
   }
 
   /**
@@ -301,17 +311,18 @@ export class PassDocument {
     const subject = subjectIri === undefined ? null : namedNode(subjectIri);
     const obj = object ?? null;
     const predicates = new Set(this.raw.getPredicates(null, null, null).map((p) => p.value));
+    let removed = 0;
     for (const stated of predicates) {
       for (const [entailed, inverse] of hierarchy.entailed(stated)) {
         if (entailed !== prop) continue;
-        if (!inverse) {
-          this.raw.removeQuads(this.raw.getQuads(subject, namedNode(stated), obj as never, null));
-        } else if (obj?.termType !== "Literal") {
-          this.raw.removeQuads(this.raw.getQuads(obj as never, namedNode(stated), subject, null));
-        }
+        const doomed = !inverse ? this.raw.getQuads(subject, namedNode(stated), obj as never, null)
+          : obj?.termType !== "Literal" ? this.raw.getQuads(obj as never, namedNode(stated), subject, null) : [];
+        this.raw.removeQuads(doomed);
+        removed += doomed.length;
       }
     }
-    this.changed(false);
+    // nothing removed (such as clearing the source of a new transition): the inferences stay valid
+    if (removed) this.changed(false);
   }
 
   /** @internal */
@@ -338,10 +349,9 @@ export class PassDocument {
   _createElement(id: string, typeIri: string): PassElement {
     const node = namedNode(this._newIri(id));
     if (this.raw.countQuads(node, null, null, null)) throw new Error(`An element with IRI ${node.value} already exists`);
-    this.raw.addQuad(quad(node, namedNode(RDF_TYPE), namedNode(OWL + "NamedIndividual")));
-    this.raw.addQuad(quad(node, namedNode(RDF_TYPE), namedNode(typeIri)));
-    this.raw.addQuad(quad(node, namedNode(ID), literal(id)));
-    this.changed(true);
+    this._add(node, RDF_TYPE, namedNode(OWL + "NamedIndividual"));
+    this._add(node, RDF_TYPE, namedNode(typeIri));
+    this._add(node, ID, literal(id));
     return this._view(node.value);
   }
 

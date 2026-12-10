@@ -96,22 +96,30 @@ export function hierarchyFor(raw: Store): Hierarchy {
 /** The document's statements plus types from the class hierarchy, super-properties and inverses. */
 export function materialize(raw: Store, hierarchy: Hierarchy): Store {
   const inferred = new Store();
-  const add = (s: Term, p: string, o: Term) => inferred.addQuad(makeQuad(s as never, namedNode(p), o as never));
-  for (const q of raw.getQuads(null, null, null, null)) {
-    inferred.addQuad(q);
-    const p = q.predicate.value;
-    if (p === RDF_TYPE) {
-      for (const sup of hierarchy.superClasses.get(q.object.value) ?? []) {
-        if (q.object.termType === "NamedNode") add(q.subject, RDF_TYPE, namedNode(sup));
-      }
-      continue;
-    }
-    for (const [prop, inverse] of hierarchy.entailed(p)) {
-      if (!inverse) add(q.subject, prop, q.object);
-      else if (q.object.termType !== "Literal") add(q.object, prop, q.subject);
-    }
-  }
+  for (const q of raw.getQuads(null, null, null, null)) inferFrom(q, hierarchy, inferred);
   return inferred;
+}
+
+/**
+ * Adds one statement and everything it entails to an inferred graph. As the hierarchies are closed in advance, what
+ * a statement entails does not depend on the other statements, so a graph can be extended statement by statement:
+ * materializing is this for every statement, and adding a statement to a document only needs this for it. Not for
+ * hierarchy statements (subClassOf, subPropertyOf, inverseOf), which change the hierarchy itself.
+ */
+export function inferFrom(q: Quad, hierarchy: Hierarchy, inferred: Store): void {
+  const add = (s: Term, p: string, o: Term) => inferred.addQuad(makeQuad(s as never, namedNode(p), o as never));
+  inferred.addQuad(q);
+  const p = q.predicate.value;
+  if (p === RDF_TYPE) {
+    for (const sup of hierarchy.superClasses.get(q.object.value) ?? []) {
+      if (q.object.termType === "NamedNode") add(q.subject, RDF_TYPE, namedNode(sup));
+    }
+    return;
+  }
+  for (const [prop, inverse] of hierarchy.entailed(p)) {
+    if (!inverse) add(q.subject, prop, q.object);
+    else if (q.object.termType !== "Literal") add(q.object, prop, q.subject);
+  }
 }
 
 /**
