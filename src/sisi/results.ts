@@ -24,6 +24,15 @@ export class SiSiSettings {
     Object.freeze(this);
   }
 
+  /**
+   * The settings of the Visio add-in's Model Check button: depth 2, 1 sigma, absolute min/max, warning below 90%.
+   * Its times are not meant to be read, only its findings (see modelCheck).
+   */
+  static modelCheck(): SiSiSettings {
+    return new SiSiSettings({ maxRecursionDepth: 2, sigmasForMinMax: 1, useAbsoluteMinMax: true,
+      warningLevelForPathChances: 0.9 });
+  }
+
   withMaxRecursionDepth(depth: number): SiSiSettings {
     return new SiSiSettings({ ...this, maxRecursionDepth: depth });
   }
@@ -117,9 +126,24 @@ export enum Severity {
   ERROR = "ERROR",
 }
 
+/**
+ * The sections of the Visio add-in's model check report, in the order of a run. Construction problems come first and
+ * should be fixed first: the findings of the later sections are often consequences of them.
+ */
+export enum Section {
+  /** Found while setting up the subjects and building their paths: the structure of the model is broken. */
+  CONSTRUCTION = "CONSTRUCTION",
+  /** Found while working out the communication between the subjects (responses, triggers, guards). */
+  ADDITIONAL = "ADDITIONAL",
+  /** Found while calculating each subject's runtime: chances of paths and end states. */
+  RUNTIME_CHANCE = "RUNTIME_CHANCE",
+}
+
 /** One finding of SiSi's model check, as the Visio add-in reports it while building the paths. */
 export class Finding {
   constructor(
+    /** Where the Visio add-in lists it: the phase of the run in which SiSi found it. */
+    readonly section: Section,
     readonly severity: Severity,
     /** The subject whose behavior the finding is in (its name). */
     readonly subject: string,
@@ -128,11 +152,6 @@ export class Finding {
     readonly message: string,
   ) {
     Object.freeze(this);
-  }
-
-  /** @internal A key that is equal for equal findings. */
-  get key(): string {
-    return JSON.stringify([this.severity, this.subject, this.elementIri, this.message]);
   }
 
   toString(): string {
@@ -209,6 +228,11 @@ export class SimulationResult {
 
   findingsOf(severity: Severity): Finding[] {
     return this.findings.filter((f) => f.severity === severity);
+  }
+
+  /** The findings of one section of the model check, such as the construction problems. */
+  findingsIn(section: Section): Finding[] {
+    return this.findings.filter((f) => f.section === section);
   }
 
   /** A plain-text report like SiSi's: results per subject, then the model check. */

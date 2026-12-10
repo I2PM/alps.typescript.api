@@ -51,6 +51,9 @@ for (const t of snap.subject("Shop")?.baseBehavior?.transitions ?? []) {
 // SiSi (SimpleSim): times, chances, costs and modelling findings, as in the Visio add-in and alps-sisi
 const result = sisi.runSisi(doc.processModels[0]);
 console.log(result.report());
+// the Model Check button: findings in the add-in's sections and advice; withValidation() validates first
+const check = sisi.modelCheck(doc.processModels[0], sisi.ModelCheckOptions.defaults().withValidation());
+console.log(check.toString(), check.constructionProblems, check.toJson());
 
 await saveDocument(doc, "out.owl");                       // links in both directions; { links: Links.AS_STATED }
 ```
@@ -80,7 +83,18 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
   or lookups, with matching sends and receives and timeouts as durations read like Java's `Duration`.
 - SiSi (experimental, like its Java and Python ports): the model check and time/chance simulation of the ALPS
   Visio add-in, with reports as text and CSV. Java's number formatting and arithmetic are reproduced, so the numbers
-  agree to the last digit.
+  agree to the last digit. Each finding has a `section` (`CONSTRUCTION`, `ADDITIONAL`, `RUNTIME_CHANCE`: the
+  sections of the add-in's model check report). `sisi.modelCheck(model, options)` runs SiSi with the Model Check
+  button's settings (depth 2, or 1 to 5 with `withDepth`), optionally after the ontology validation
+  (`withValidation()`; with validation errors SiSi does not run unless `simulatingDespiteValidationErrors()`), and
+  reports findings by section with advice, as text (`toString()`) or as JSON (`toJson()`, the same text as alps-sisi
+  writes, see FORMAT.md of alps.conformance).
+- `doc.validate()` reuses its last report while the document is unchanged (same checks, disabled rules and minimum
+  severity); `doc.revision` counts the changes and `doc.currentValidation` gives the still current report. Direct
+  edits of `rawGraph` are noticed only if they change its number of statements.
+- Logging: `setLogger({ debug, info, warn })` receives the library's messages (a summary of every SiSi run and model
+  check validation at info, subjects, findings and validation reuse at debug). By default only warnings are shown,
+  through `console.warn`.
 - `StandardPass` and `Alps`: the IRIs of all ontology terms, named as in Java and Python.
 - What the library needs from the ontologies is generated into the package (`npm run generate`), so nothing is
   parsed at startup.

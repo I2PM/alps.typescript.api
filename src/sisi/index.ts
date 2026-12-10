@@ -8,19 +8,19 @@
  * const result = sisi.runSisi(doc.processModels[0]);
  * console.log(result.report());
  * console.log(sisi.subjectsCsv(result));
+ *
+ * const check = sisi.modelCheck(doc.processModels[0]);   // the Model Check button: findings by section, advice
+ * console.log(check.toString());                          // or check.toJson()
  * ```
  *
  * It computes, for each subject, the time of one run of its behavior (including waiting for messages from others),
  * its waiting and billed times, costs, the chances to end in each end state, value stream (VSM) times and the times
- * per element category; and it reports modelling problems it finds while building the paths. The results are
- * identical to the Java port (alps-sisi) and the Python port, which port the Visio add-in's VBA.
+ * per element category; and it reports modelling problems it finds while building the paths, in the sections of the
+ * add-in's model check report. The results are identical to the Java port (alps-sisi) and the Python port, which port
+ * the Visio add-in's VBA.
  */
 
-import type { ProcessModel } from "../elements.js";
-import { ProcessSnapshot } from "../snapshot.js";
-import { Simulation } from "./engine.js";
-import { SiSiSettings, type SimulationResult } from "./results.js";
-
+export { modelCheck, ModelCheckOptions, ModelCheckReport } from "./modelCheck.js";
 export { endStatesCsv, findingsCsv, html, subjectsCsv } from "./reports.js";
 export {
   CategoryTime,
@@ -28,6 +28,7 @@ export {
   Finding,
   formatHours,
   type MessageCategoryTime,
+  Section,
   Severity,
   SimulationResult,
   SiSiSettings,
@@ -35,13 +36,4 @@ export {
   TimeStats,
   type ValueStreamSummary,
 } from "./results.js";
-
-/**
- * Runs SiSi on a process model of a document, or on a snapshot (element categories are then named by their IDs,
- * because a snapshot does not hold the labels of the category classes).
- */
-export function runSisi(model: ProcessModel | ProcessSnapshot, settings: SiSiSettings = new SiSiSettings()): SimulationResult {
-  if (model instanceof ProcessSnapshot) return new Simulation(model, settings).run();
-  const document = model.document;
-  return new Simulation(model.snapshot(), settings, (iri) => document.labelOf(iri)).run();
-}
+export { runSisi } from "./run.js";

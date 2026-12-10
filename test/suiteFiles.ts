@@ -18,6 +18,10 @@ export function documentFiles(doc: PassDocument): Map<string, string> {
     files.set(`${folder}/subjects.csv`, sisi.subjectsCsv(result));
     files.set(`${folder}/end-states.csv`, sisi.endStatesCsv(result));
     files.set(`${folder}/findings.csv`, sisi.findingsCsv(result));
+    files.set(`${folder}/model-check.json`, sisi.modelCheck(m).toJson());
+    // validation.txt above validated the unchanged document already: the model check reuses that result
+    files.set(`${folder}/model-check-validated.json`,
+      sisi.modelCheck(m, sisi.ModelCheckOptions.defaults().withValidation()).toJson());
   }
   return files;
 }

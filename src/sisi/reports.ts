@@ -38,8 +38,8 @@ export function endStatesCsv(result: SimulationResult): string {
 
 /** One row per finding of the model check. */
 export function findingsCsv(result: SimulationResult): string {
-  const lines = ["severity;subject;element;message"];
-  for (const f of result.findings) lines.push(`${f.severity};${csv(f.subject)};${csv(f.elementIri)};${csv(f.message)}`);
+  const lines = ["section;severity;subject;element;message"];
+  for (const f of result.findings) lines.push(`${f.section};${f.severity};${csv(f.subject)};${csv(f.elementIri)};${csv(f.message)}`);
   return lines.join("\n") + "\n";
 }
 

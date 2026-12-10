@@ -17,6 +17,7 @@ import {
   formatFromFileName,
 } from "./issues.js";
 import { checkLiterals } from "./literalCheck.js";
+import { log } from "./logging.js";
 import { ValidationOptions, type ValidationReport } from "./validation.js";
 import { validate } from "./validator.js";
 
@@ -57,10 +58,19 @@ export class PassDocument {
   private readonly prefixes: Record<string, string>;
   /** Which checks validate() runs, and whether validation runs on load and save. */
   validationOptions: ValidationOptions = ValidationOptions.defaults();
+  /** Counts the changes of the raw statements; see `revision`. */
+  private revisionCount = 0;
+  /** The size of the raw graph at the last counted change, to notice direct edits of rawGraph. */
+  private sizeAtRevision: number;
+  /** The last validation, the revision it was made at and its options, for currentValidation. */
+  private lastValidation: ValidationReport | undefined;
+  private lastValidationRevision = -1;
+  private lastValidationOptions: ValidationOptions | undefined;
 
   private constructor(private readonly raw: Store, readonly baseIri: string,
                       readonly loadIssues: readonly LoadIssue[] = [], prefixes: Record<string, string> = {}) {
     this.prefixes = { pass: StandardPass.NS, alps: Alps.NS, owl: OWL, ...prefixes };
+    this.sizeAtRevision = raw.size;
   }
 
   // ---------------------------------------------------------------- creating and loading
@@ -107,7 +117,7 @@ export class PassDocument {
     const raw = new Store(quads.map((q) => quad(q.subject, q.predicate, q.object)));
     issues.push(...checkLiterals(raw.getQuads(null, null, null, null), source));
     for (const issue of issues) options.onIssue?.(issue);
-    if (issues.length) console.warn(`Loaded ${name || "a document"} with ${issues.length} issue(s); first: ${issues[0].message}`);
+    if (issues.length) log.warn(`Loaded ${name || "a document"} with ${issues.length} issue(s); first: ${issues[0].message}`);
     const declared = raw.getSubjects(namedNode(RDF_TYPE), namedNode(OWL + "Ontology"), null)
       .filter((s) => s.termType === "NamedNode").map((s) => s.value).sort();
     const doc = new PassDocument(raw, declared[0] ?? baseIri, issues);
@@ -192,7 +202,44 @@ export class PassDocument {
    * validationOptions decide which checks run.
    */
   validate(options?: ValidationOptions): ValidationReport {
-    return validate(this, options ?? this.validationOptions);
+    const opts = options ?? this.validationOptions;
+    const revision = this.revision;
+    if (this.lastValidation !== undefined && this.lastValidationRevision === revision
+      && sameChecks(opts, this.lastValidationOptions!)) {
+      log.debug("Validation reused: the document has not changed since it was validated with these checks");
+      return this.lastValidation;
+    }
+    const started = Date.now();
+    const report = validate(this, opts);
+    this.lastValidation = report;
+    this.lastValidationRevision = revision;
+    this.lastValidationOptions = opts;
+    log.debug(`Validated in ${Date.now() - started} ms: ${report.errors.length} error(s), ${report.warnings.length}`
+      + ` warning(s), ${report.issues.length} finding(s) in all`);
+    return report;
+  }
+
+  /**
+   * A number that grows with every change of the document's statements; equal numbers mean an unchanged document.
+   *
+   * Changes through the element views always count. An N3 Store tells nobody about changes, so a direct edit of
+   * `rawGraph` is noticed only by the number of statements: an edit that changes it counts (when the revision is next
+   * read), one that keeps it the same (such as replacing one statement by another) does not.
+   */
+  get revision(): number {
+    if (this.raw.size !== this.sizeAtRevision) {
+      this.revisionCount++;
+      this.sizeAtRevision = this.raw.size;
+    }
+    return this.revisionCount;
+  }
+
+  /**
+   * The report of the last validation, if the document has not changed since (see `revision`); undefined if it was
+   * never validated or has changed. Lets a later step (such as SiSi's model check) skip validating again.
+   */
+  get currentValidation(): ValidationReport | undefined {
+    return this.lastValidationRevision === this.revision ? this.lastValidation : undefined;
   }
 
   // ---------------------------------------------------------------- saving
@@ -225,7 +272,10 @@ export class PassDocument {
     return PassElement;
   }
 
+  /** Every change of the raw statements through the views ends here. */
   private changed(typesChanged: boolean): void {
+    this.revisionCount++;
+    this.sizeAtRevision = this.raw.size;
     this.inferred = undefined;
     if (typesChanged) this.views.clear();
   }
@@ -347,6 +397,12 @@ function requireQualifiedRoot(text: string, name: string): void {
   if (tag && !tag[1].includes(":") && !/\sxmlns\s*=/.test(tag[2])) {
     throw new UnreadableDocumentError(`Not a readable RDF_XML document: ${name}: the root element <${tag[1]}> has no namespace`);
   }
+}
+
+/** Whether two options make validation report the same: the same checks, rules and minimum severity. */
+function sameChecks(a: ValidationOptions, b: ValidationOptions): boolean {
+  const same = <T>(x: ReadonlySet<T>, y: ReadonlySet<T>) => x.size === y.size && [...x].every((v) => y.has(v));
+  return same(a.checks, b.checks) && same(a.disabledRules, b.disabledRules) && a.minimumSeverity === b.minimumSeverity;
 }
 
 function decodeText(data: Uint8Array): string {

@@ -15,6 +15,7 @@ import type {
   SubjectSnapshot,
   TransitionSnapshot,
 } from "../snapshot.js";
+import { debugEnabled, log } from "../logging.js";
 import * as data from "./data.js";
 import { CostDistribution, Distribution } from "./distribution.js";
 import { cmp, collapseWhitespace, doubleToString, fixed, jmax, jmin, jround, parseDouble, streamSum, trim } from "./java.js";
@@ -22,6 +23,7 @@ import {
   CategoryTime,
   CostStats,
   Finding,
+  Section,
   type MessageCategoryTime,
   Severity,
   SimulationResult,
@@ -328,7 +330,7 @@ class ResponseObject {
       message = `Warning: 0 Chance for path to first-send trigger subject: ${p.triggeredSubject}`
         + `  - with message: ${p.responseMessage}`;
     }
-    this.simulation.report(new Finding(Severity.WARNING, "", "", message));
+    this.simulation.report(Severity.WARNING, "", "", message);
   }
 
   refreshChanceFromPaths(): void {
@@ -2109,7 +2111,7 @@ class SubjectRun {
   }
 
   finding(severity: Severity, element: ElementSnapshot | undefined, message: string): void {
-    this.simulation.report(new Finding(severity, this.name, element === undefined ? this.iri : element.iri, message));
+    this.simulation.report(severity, this.name, element === undefined ? this.iri : element.iri, message);
   }
 
   macro(macroBehavior: SubjectBehaviorSnapshot, caller: StateSnapshot): SubjectRun | undefined {
@@ -2214,7 +2216,12 @@ function addCategoryTime(groups: Map<string, Distribution[]>, names: Map<string,
 /** One SiSi run over a process model: sets up the subjects, recalculates them until all times are known, reports. */
 export class Simulation {
   errorReportRun = false;
+  /** The findings, each once (the first time it is found decides its section). */
   private readonly findings = new Map<string, Finding>();
+  /** The section findings go to: the phase of the run. */
+  private section = Section.CONSTRUCTION;
+  /** How often the subjects were worked through to determine the times (for the log). */
+  private iterations = 0;
   private readonly internalSubjects = new Map<string, SubjectRun>();
   private readonly interfaceSubjects = new Map<string, SubjectRun>();
   private readonly macroRuns: SubjectRun[] = [];
@@ -2282,10 +2289,21 @@ export class Simulation {
         if (run.behavior !== undefined) this.runsByBehavior.set(run.behavior.iri, run);
       }
     }
+    this.section = Section.ADDITIONAL;
     this.reportGuardBehaviors(order);
     this.reiterate();
     const results = order.map((run) => run.result());
-    return new SimulationResult(results, [...this.findings.values()], this.valueStreamSummary(results), this.settings);
+    const result = new SimulationResult(results, [...this.findings.values()], this.valueStreamSummary(results),
+      this.settings);
+    if (debugEnabled()) {
+      for (const s of results) {
+        log.debug(`SiSi subject ${s.name}: path tree of ${s.pathTreeSize} nodes, ${s.pathTreeDepth} deep; active`
+          + ` duration ${s.activeDuration}; end-state chances add up to ${doubleToString(s.sumOfEndStateChances)}`);
+      }
+      for (const f of result.findings) log.debug(`SiSi finding ${f.section} ${f}`);
+    }
+    log.debug(`SiSi worked through the subjects ${this.iterations} time(s) to determine the times`);
+    return result;
   }
 
   private reportGuardBehaviors(subjects: SubjectRun[]): void {
@@ -2303,16 +2321,16 @@ export class Simulation {
       }
     }
     if (guardFound) {
-      this.report(new Finding(Severity.WARNING, "", "", "Warning: the model contains guard behaviors (interrupts"
+      this.report(Severity.WARNING, "", "", "Warning: the model contains guard behaviors (interrupts"
         + " at an unknown point in time). SimpleSim does not consider them in the runtimes -"
-        + " with guards the calculated runtimes are debatable."));
+        + " with guards the calculated runtimes are debatable.");
     }
   }
 
   private register(into: Map<string, SubjectRun>, run: SubjectRun): void {
     if (into.has(run.name)) {
-      this.report(new Finding(Severity.WARNING, run.name, run.iri, `The subject name "${run.name}" seems to exist`
-        + " multiple times within your model.  This does cause problems for model check and simulation."));
+      this.report(Severity.WARNING, run.name, run.iri, `The subject name "${run.name}" seems to exist`
+        + " multiple times within your model.  This does cause problems for model check and simulation.");
       return;
     }
     into.set(run.name, run);
@@ -2323,6 +2341,7 @@ export class Simulation {
     const numberOfSubjects = this.internalSubjects.size + this.interfaceSubjects.size;
     let allKnown = false;
     for (let i = 0; i < numberOfSubjects + 4; i++) {
+      this.iterations = i + 1;
       allKnown = true;
       for (const s of internal) {
         if (!s.allResponsePathsKnown()) {
@@ -2369,6 +2388,7 @@ export class Simulation {
         if (allKnown) break;
       }
     }
+    this.section = Section.RUNTIME_CHANCE;
     for (const s of internal) s.calculateActiveDuration();
     this.errorReportRun = false;
   }
@@ -2389,9 +2409,9 @@ export class Simulation {
       }
     } else if (existing.mean !== d.mean || existing.standardDeviation !== d.standardDeviation
       || existing.min !== d.min || existing.max !== d.max) {
-      this.report(new Finding(Severity.WARNING, "", m.iri, `Warning: the message label > ${name} < exists several`
+      this.report(Severity.WARNING, "", m.iri, `Warning: the message label > ${name} < exists several`
         + " times with different transmission times. SimpleSim uses the time of the first one"
-        + " found for all of them. Rename the messages to distinguish them."));
+        + " found for all of them. Rename the messages to distinguish them.");
     }
   }
 
@@ -2453,9 +2473,10 @@ export class Simulation {
     return this.internalSubjects.get(name) ?? this.interfaceSubjects.get(name);
   }
 
-  report(f: Finding): void {
-    const key = f.key;
-    if (!this.findings.has(key)) this.findings.set(key, f);
+  /** Records a finding in the current section, unless the same finding was recorded before. */
+  report(severity: Severity, subject: string, elementIri: string, message: string): void {
+    const key = JSON.stringify([severity, subject, elementIri, message]);
+    if (!this.findings.has(key)) this.findings.set(key, new Finding(this.section, severity, subject, elementIri, message));
   }
 
   /** The run of a macro behavior, set up once; undefined for a macro that (indirectly) calls itself. */

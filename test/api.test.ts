@@ -1,6 +1,11 @@
 // The API as an application uses it. That the results equal the other libraries' is checked by conformance.test.ts.
 
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
+import { loadDocument } from "../src/node.js";
+import { jsonString } from "../src/sisi/modelCheck.js";
 import {
   InvalidIriError,
   IriHandling,
@@ -13,6 +18,7 @@ import {
   StateKind,
   Subject,
   UnreadableDocumentError,
+  setLogger,
   sisi,
 } from "../src/index.js";
 
@@ -86,6 +92,124 @@ describe("validation", () => {
     expect(errorsOnly.issues.every((i) => i.severity === Severity.ERROR)).toBe(true);
     const rule = report.issues[0].rule;
     expect(doc.validate(ValidationOptions.defaults().disable(rule)).ofRule(rule)).toHaveLength(0);
+  });
+
+  it("reuses the validation of an unchanged document", async () => {
+    const { Check, ValidationOptions } = await import("../src/index.js");
+    const doc = await PassDocument.parse(TTL, { format: RdfFormat.TURTLE });
+    expect(doc.currentValidation, "never validated").toBeUndefined();
+    const first = doc.validate();
+    expect(doc.currentValidation).toBe(first);
+    expect(doc.validate(), "validating the unchanged document again gives the same report").toBe(first);
+    expect(doc.validate(ValidationOptions.defaults().without(Check.INTERACTION)), "other checks: validated anew").not.toBe(first);
+
+    const revision = doc.revision;
+    (doc.element("http://example.org/m#S") as Subject).setLabel("Kunde", "de");
+    expect(doc.revision, "a change through the API counts").toBeGreaterThan(revision);
+    expect(doc.currentValidation, "after a change the validation is no longer current").toBeUndefined();
+    expect(doc.validate()).not.toBe(first);
+
+    doc.validate();
+    doc.rawGraph.addQuad(DataFactory.quad(DataFactory.namedNode("http://example.org/x"),
+      DataFactory.namedNode("http://example.org/p"), DataFactory.literal("direct")));
+    expect(doc.currentValidation, "a change made directly in the raw graph counts too").toBeUndefined();
+  });
+});
+
+describe("model check", () => {
+  const EXAMPLE5 = join(import.meta.dirname, "..", "..", "alps.conformance", "models", "basic", "Example5.owl");
+  const example5 = () => loadDocument(EXAMPLE5);
+
+  it.skipIf(!existsSync(EXAMPLE5))("sorts the findings into the sections of the add-in", async () => {
+    const check = sisi.modelCheck((await example5()).processModels[0]);
+    expect(check.depth).toBe(2);
+    expect(check.simulated).toBe(true);
+    expect(check.validation).toBeUndefined();
+    // Example5: two SID messages the behavior never uses (construction), a response that never comes (additional),
+    // the end-state chances adding up to 75% (runtime chance)
+    expect(check.constructionProblems, check.toString()).toHaveLength(3);
+    expect(check.additionalProblems, check.toString()).toHaveLength(1);
+    expect(check.runtimeChanceProblems, check.toString()).toHaveLength(1);
+    expect(check.findings.length).toBe(check.constructionProblems.length + check.additionalProblems.length
+      + check.runtimeChanceProblems.length);
+    expect(check.advice.startsWith("Fix the construction problems first")).toBe(true);
+    expect(check.isClean).toBe(false);
+    const text = check.toString();
+    expect(text).toContain("#### Construction Problems (3)");
+    expect(text).toContain("Advice: ");
+  });
+
+  it.skipIf(!existsSync(EXAMPLE5))("writes valid JSON with counts and findings", async () => {
+    const check = sisi.modelCheck((await example5()).processModels[0]);
+    const json = JSON.parse(check.toJson());
+    expect(json.depth).toBe(2);
+    expect(json.validation).toBeNull();
+    expect(json.counts.construction).toBe(3);
+    expect(json.findings).toHaveLength(check.findings.length);
+    expect(json.findings[0].section).toBe("CONSTRUCTION");
+    expect(jsonString("a\"b\\c\n\u0001")).toBe("\"a\\\"b\\\\c\\n\\u0001\"");
+    for (const s of ["a\"b\\c\n\u0001\b\f\r\t\u001f", "ünïcödé €", "\u{1F600}", ""]) expect(jsonString(s)).toBe(JSON.stringify(s));
+  });
+
+  it.skipIf(!existsSync(EXAMPLE5))("does not validate an unchanged document twice", async () => {
+    const doc = await example5();
+    const model = doc.processModels[0];
+    const options = sisi.ModelCheckOptions.defaults().withValidation();
+    const first = sisi.modelCheck(model, options);
+    expect(first.validation).toBeDefined();
+    expect(first.validationReused).toBe(false);
+    const second = sisi.modelCheck(model, options);
+    expect(second.validationReused, "the document has not changed").toBe(true);
+    expect(second.validation).toBe(first.validation);
+    model.setLabel("changed", "");
+    expect(sisi.modelCheck(model, options).validationReused, "changed documents are validated again").toBe(false);
+    expect(JSON.parse(second.toJson()).validation.reused).toBe(true);
+  });
+
+  it.skipIf(!existsSync(EXAMPLE5))("does not run SiSi after validation errors unless asked", async () => {
+    const doc = await example5();
+    const model = doc.processModels[0];
+    // a send state that is also an end state: types the ontology declares disjoint, a validation error
+    const behavior = model.layers[0].subjects[0].baseBehavior!;
+    behavior.createState("SendAndEnd", StateKind.SEND).isEndState = true;
+    const stopped = sisi.modelCheck(model, sisi.ModelCheckOptions.defaults().withValidation());
+    expect(stopped.validation!.conforms, stopped.toString()).toBe(false);
+    expect(stopped.simulated).toBe(false);
+    expect(stopped.validationReused, "the changed document was validated anew").toBe(false);
+    expect(stopped.findings).toHaveLength(0);
+    expect(stopped.advice).toContain("SiSi did not run");
+    const forced = sisi.modelCheck(model, sisi.ModelCheckOptions.defaults().withValidation().simulatingDespiteValidationErrors());
+    expect(forced.simulated).toBe(true);
+    expect(forced.validationReused).toBe(true);
+    expect(forced.advice.startsWith("The ontology validation found")).toBe(true);
+  });
+
+  it.skipIf(!existsSync(EXAMPLE5))("cannot validate a snapshot", async () => {
+    const model = (await example5()).processModels[0];
+    expect(() => sisi.modelCheck(model.snapshot(), sisi.ModelCheckOptions.defaults().withValidation())).toThrow();
+    expect(sisi.modelCheck(model.snapshot()).toJson()).toBe(sisi.modelCheck(model).toJson());
+  });
+
+  it("has a depth of 1 to 5", () => {
+    expect(() => sisi.ModelCheckOptions.defaults().withDepth(0)).toThrow(RangeError);
+    expect(() => sisi.ModelCheckOptions.defaults().withDepth(6)).toThrow(RangeError);
+    expect(sisi.ModelCheckOptions.defaults().withDepth(5).depth).toBe(5);
+  });
+
+  it.skipIf(!existsSync(EXAMPLE5))("logs through the logger that is set", async () => {
+    const messages: string[] = [];
+    setLogger({ debug: (m) => messages.push("DEBUG " + m), info: (m) => messages.push("INFO " + m), warn: (m) => messages.push("WARN " + m) });
+    try {
+      const doc = await example5();
+      doc.validate();
+      sisi.modelCheck(doc.processModels[0], sisi.ModelCheckOptions.defaults().withValidation());
+    } finally {
+      setLogger(undefined);
+    }
+    expect(messages.some((m) => m.startsWith("INFO Model check of ") && m.includes("validation reused"))).toBe(true);
+    expect(messages.some((m) => m.startsWith("INFO SiSi on ") && m.includes("(depth 2): 2 subject(s), 5 finding(s): 3 construction, 1 additional, 1 runtime chance;"))).toBe(true);
+    expect(messages.some((m) => m.startsWith("DEBUG SiSi finding CONSTRUCTION "))).toBe(true);
+    expect(messages.some((m) => m.startsWith("DEBUG SiSi worked through the subjects "))).toBe(true);
   });
 });
 
