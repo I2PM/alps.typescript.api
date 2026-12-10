@@ -1,0 +1,98 @@
+// Runs the library in a browser on the conformance suite's models and compares every file with the suite's expected
+// results, as test/conformance.test.ts does in Node. Bundled by `npm run browser-test`; served by tools/serve.mjs.
+
+import { Links, PassDocument, RdfFormat, UnreadableDocumentError } from "../src/index.js";
+import { documentFiles, UNREADABLE } from "../test/suiteFiles.js";
+
+interface Model { path: string; baseIri: string }
+interface Outcome { model: string; file: string; ok: boolean; detail?: string }
+
+const log = document.getElementById("log")!;
+const summary = document.getElementById("summary")!;
+
+function row(o: Outcome): void {
+  const tr = document.createElement("tr");
+  tr.className = o.ok ? "ok" : "fail";
+  for (const cell of [o.ok ? "✓" : "✗", o.model, o.file, o.detail ?? ""]) {
+    const td = document.createElement("td");
+    td.textContent = cell;
+    tr.append(td);
+  }
+  log.append(tr);
+}
+
+function firstDifference(actual: string, expected: string): string {
+  const a = actual.split("\n");
+  const e = expected.split("\n");
+  for (let i = 0; i < Math.max(a.length, e.length); i++) {
+    if (a[i] !== e[i]) return `line ${i + 1}: got ${JSON.stringify(a[i] ?? null)}, expected ${JSON.stringify(e[i] ?? null)}`;
+  }
+  return "";
+}
+
+async function check(model: Model): Promise<Outcome[]> {
+  const outcomes: Outcome[] = [];
+  const data = new Uint8Array(await (await fetch(`/suite/models/${model.path}`)).arrayBuffer());
+  const name = model.path.split("/").pop()!;
+  let files: Map<string, string>;
+  let doc: PassDocument | undefined;
+  try {
+    doc = await PassDocument.parse(data, { name, baseIri: model.baseIri });
+    files = documentFiles(doc);
+  } catch (e) {
+    if (!(e instanceof UnreadableDocumentError)) throw e;
+    files = new Map(UNREADABLE);
+  }
+  for (const [file, actual] of files) {
+    const response = await fetch(`/suite/expected/${model.path}/${file}`);
+    if (!response.ok) {
+      outcomes.push({ model: model.path, file, ok: false, detail: "not in the expected results" });
+      continue;
+    }
+    const expected = await response.text();
+    outcomes.push({ model: model.path, file, ok: actual === expected, detail: firstDifference(actual, expected) });
+  }
+  // saving: every format must read back to the same statements
+  if (doc) {
+    for (const format of Object.values(RdfFormat)) {
+      const text = await doc.serialize(format, Links.AS_STATED);
+      const again = await PassDocument.parse(text, { format, baseIri: model.baseIri });
+      const ok = again.rawGraph.size === doc.rawGraph.size;
+      outcomes.push({ model: model.path, file: `save ${format}`, ok,
+        detail: ok ? "" : `${again.rawGraph.size} statements read back, ${doc.rawGraph.size} saved` });
+    }
+  }
+  return outcomes;
+}
+
+async function main(): Promise<void> {
+  const started = performance.now();
+  const models: Model[] = await (await fetch("/suite-index.json")).json();
+  const all: Outcome[] = [];
+  for (const model of models) {
+    try {
+      for (const o of await check(model)) {
+        all.push(o);
+        row(o);
+      }
+    } catch (e) {
+      const o = { model: model.path, file: "(run)", ok: false, detail: String((e as Error)?.stack ?? e) };
+      all.push(o);
+      row(o);
+    }
+  }
+  const failed = all.filter((o) => !o.ok);
+  const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  summary.textContent = `${all.length - failed.length} of ${all.length} checks passed on ${models.length} models`
+    + ` in ${seconds} s (${navigator.userAgent})`;
+  summary.className = failed.length ? "fail" : "ok";
+  (window as unknown as { browserTestResult: unknown }).browserTestResult = {
+    models: models.length, checks: all.length, failed, seconds, userAgent: navigator.userAgent,
+  };
+}
+
+main().catch((e) => {
+  summary.textContent = `Crashed: ${(e as Error)?.stack ?? e}`;
+  summary.className = "fail";
+  (window as unknown as { browserTestResult: unknown }).browserTestResult = { crashed: String((e as Error)?.stack ?? e) };
+});

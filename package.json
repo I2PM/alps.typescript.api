@@ -44,7 +44,8 @@
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "generate": "node tools/generate.mjs"
+    "generate": "node tools/generate.mjs",
+    "browser-test": "esbuild browser-test/main.ts --bundle --format=esm --platform=browser --sourcemap --outfile=browser-test/main.js && node tools/serve.mjs"
   },
   "dependencies": {
     "jsonld": "^9.0.0",
@@ -56,6 +57,7 @@
     "@types/jsonld": "^1.5.15",
     "@types/n3": "^1.26.6",
     "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

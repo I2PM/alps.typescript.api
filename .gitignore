@@ -1,3 +1,5 @@
 node_modules/
 dist/
 *.tgz
+browser-test/*.js
+browser-test/*.js.map

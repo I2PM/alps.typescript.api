@@ -56,7 +56,8 @@ await saveDocument(doc, "out.owl");                       // links in both direc
 ```
 
 In a browser (or anywhere without files), parse text or bytes: `await PassDocument.parse(text, { name: "model.owl" })`
-and write with `await doc.serialize(RdfFormat.TURTLE)`. Loading is asynchronous because the JavaScript RDF parsers
+and write with `await doc.serialize(RdfFormat.TURTLE)`. Bundlers such as esbuild or Vite take the package as it is
+(about 180 KB minified and gzipped, most of it the RDF parsers); `alps-typescript-api/node` is for Node only. Loading is asynchronous because the JavaScript RDF parsers
 are; everything after it is synchronous.
 
 Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outgoingTransitions`; setters
@@ -89,7 +90,9 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
 `test/conformance.test.ts` checks the library against the shared conformance suite,
 [alps.conformance](https://github.com/I2PM/alps.conformance) (found next to this project or through
 `ALPS_CONFORMANCE`): how every model reads, its load issues, its validation findings, its snapshot, its SiSi
-reports, and the statements every editing scenario saves. `test/realModels.test.ts` does the same for folders of real models (see the comment in the
+reports, and the statements every editing scenario saves. `npm run browser-test` bundles a page that runs the same comparison in a browser (open http://localhost:8123/); on
+2026-12-10 all 308 checks on the suite's 28 models passed in Chromium, including saving in all four formats.
+`test/realModels.test.ts` does the same for folders of real models (see the comment in the
 file); on 2026-12-10 all 30 real models read, validate, snapshot and simulate the same as in Java.
 
 ## Development
@@ -99,6 +102,7 @@ npm install
 npm test            # vitest
 npm run build       # dist/
 npm run generate    # after replacing an ontology in resources/
+npm run browser-test  # the conformance suite in a browser, at http://localhost:8123/
 ```
 
 Requires Node.js 20 or later.
