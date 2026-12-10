@@ -283,8 +283,14 @@ describe("incremental inference", () => {
       void sbd.states; // read between edits, as building code does
     }
     prev!.isEndState = true;
-    sbd.states[1].delete(); // a removal: recomputed
+    // removals, each checked against a full recomputation below
+    const states = sbd.states;
+    for (const t of sbd.transitions.slice(0, 50)) t.target = states[0]; // re-linking: a removal and an addition
+    states[2].isInitialState = true; // the old initial state loses its type, but stays a state
+    for (let i = 3; i < 200; i += 3) states[i].delete(); // cascading deletes
+    prev!.isEndState = false;
     sbd.createState("After", StateKind.DO);
+    expect(states[0].hasType(StandardPass.State)).toBe(true);
     expect(Date.now() - started).toBeLessThan(10_000);
     const fresh = materialize(doc.rawGraph, doc.hierarchy);
     const key = (q: { subject: { value: string }; predicate: { value: string }; object: { value: string; termType: string } }) =>

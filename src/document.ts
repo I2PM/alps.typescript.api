@@ -5,7 +5,7 @@ import { VIEW_TYPES, PassElement, ProcessModel } from "./elements.js";
 import { detectFormat, parseText, serialize } from "./formats.js";
 import { ONTOLOGY_IRIS } from "./generated/schema.js";
 import { Alps, StandardPass } from "./generated/vocab.js";
-import { hierarchyFor, inferFrom, materialize, withInverseLinks, type Hierarchy } from "./inference.js";
+import { hierarchyFor, inferFrom, materialize, withdraw, withInverseLinks, type Hierarchy } from "./inference.js";
 import { decode, expandInternalEntities, scanJsonLd, scanRdfXml, type ScanResult } from "./iriRepair.js";
 import {
   InvalidIriError,
@@ -295,14 +295,28 @@ export class PassDocument {
     this.changed(hierarchyChanged, incremental);
   }
 
-  /** @internal Removals recompute the inferences (when next read): what a removed statement entailed may still follow from others. */
+  /** @internal */
   _remove(subject: NamedNode, predicate: string, object: Term): void {
     const statement = quad(subject, namedNode(predicate), object as NamedNode | Literal);
     if (!this.raw.has(statement)) return;
     this.raw.removeQuad(statement);
-    if (HIERARCHY_PROPERTIES.has(predicate)) this.hierarchyCache = undefined;
-    if (predicate === RDF_TYPE) this.views.delete(subject.value);
-    this.changed(HIERARCHY_PROPERTIES.has(predicate));
+    this.withdrawn([statement]);
+  }
+
+  /**
+   * Every removal of raw statements through the views ends here: the inferences lose what only the removed statements
+   * entailed (see inference.withdraw); hierarchy statements change the hierarchy itself and recompute everything.
+   */
+  private withdrawn(removed: Quad[]): void {
+    if (!removed.length) return;
+    if (removed.some((q) => HIERARCHY_PROPERTIES.has(q.predicate.value))) {
+      this.hierarchyCache = undefined;
+      this.changed(true);
+      return;
+    }
+    if (this.inferred) withdraw(removed, this.raw, this.hierarchy, this.inferred);
+    for (const q of removed) if (q.predicate.value === RDF_TYPE) this.views.delete(q.subject.value);
+    this.changed(false, this.inferred !== undefined);
   }
 
   /**
@@ -314,18 +328,18 @@ export class PassDocument {
     const subject = subjectIri === undefined ? null : namedNode(subjectIri);
     const obj = object ?? null;
     const predicates = new Set(this.raw.getPredicates(null, null, null).map((p) => p.value));
-    let removed = 0;
+    const removed: Quad[] = [];
     for (const stated of predicates) {
       for (const [entailed, inverse] of hierarchy.entailed(stated)) {
         if (entailed !== prop) continue;
         const doomed = !inverse ? this.raw.getQuads(subject, namedNode(stated), obj as never, null)
           : obj?.termType !== "Literal" ? this.raw.getQuads(obj as never, namedNode(stated), subject, null) : [];
         this.raw.removeQuads(doomed);
-        removed += doomed.length;
+        removed.push(...doomed);
       }
     }
     // nothing removed (such as clearing the source of a new transition): the inferences stay valid
-    if (removed) this.changed(false);
+    this.withdrawn(removed);
   }
 
   /** @internal */
@@ -381,12 +395,16 @@ export class PassDocument {
         }
       }
     }
+    const removed: Quad[] = [];
     for (const iri of doomed.keys()) {
       const node = namedNode(iri);
-      this.raw.removeQuads(this.raw.getQuads(node, null, null, null));
-      this.raw.removeQuads(this.raw.getQuads(null, null, node, null));
+      for (const statements of [this.raw.getQuads(node, null, null, null), this.raw.getQuads(null, null, node, null)]) {
+        this.raw.removeQuads(statements);
+        removed.push(...statements);
+      }
+      this.views.delete(iri);
     }
-    this.changed(true);
+    this.withdrawn(removed);
   }
 }
 

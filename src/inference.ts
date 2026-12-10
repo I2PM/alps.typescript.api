@@ -26,6 +26,7 @@ export class Hierarchy {
   readonly superProperties: Map<string, Set<string>>;
   readonly inverses: Map<string, Set<string>>;
   private readonly entailedCache = new Map<string, Entailment[]>();
+  private entailersIndex: Map<string, Entailment[]> | undefined;
 
   constructor(statements: Iterable<readonly [string, string, string]>) {
     const subClass = new Map<string, Set<string>>();
@@ -72,6 +73,27 @@ export class Hierarchy {
     }
     return result;
   }
+
+  /**
+   * The reverse of `entailed`: every way a statement of `prop` can follow from a stated one. [q, false]: `a q b` gives
+   * `a prop b`; [q, true]: `b q a` gives it. Includes [prop, false].
+   */
+  entailers(prop: string): readonly Entailment[] {
+    if (!this.entailersIndex) {
+      const index = new Map<string, Entailment[]>();
+      const known = new Set<string>([...this.superProperties.keys(), ...this.inverses.keys()]);
+      for (const sups of this.superProperties.values()) for (const p of sups) known.add(p);
+      for (const q of known) {
+        for (const [p, inverse] of this.entailed(q)) {
+          let list = index.get(p);
+          if (!list) index.set(p, list = []);
+          list.push([q, inverse]);
+        }
+      }
+      this.entailersIndex = index;
+    }
+    return this.entailersIndex.get(prop) ?? [[prop, false]];
+  }
 }
 
 const SCHEMA_STATEMENTS: [string, string, string][] = [
@@ -107,19 +129,60 @@ export function materialize(raw: Store, hierarchy: Hierarchy): Store {
  * hierarchy statements (subClassOf, subPropertyOf, inverseOf), which change the hierarchy itself.
  */
 export function inferFrom(q: Quad, hierarchy: Hierarchy, inferred: Store): void {
-  const add = (s: Term, p: string, o: Term) => inferred.addQuad(makeQuad(s as never, namedNode(p), o as never));
-  inferred.addQuad(q);
+  for (const c of conclusions(q, hierarchy)) inferred.addQuad(c);
+}
+
+/** A statement and everything it entails by itself (the statement included). */
+export function conclusions(q: Quad, hierarchy: Hierarchy): Quad[] {
+  const result: Quad[] = [q];
   const p = q.predicate.value;
   if (p === RDF_TYPE) {
-    for (const sup of hierarchy.superClasses.get(q.object.value) ?? []) {
-      if (q.object.termType === "NamedNode") add(q.subject, RDF_TYPE, namedNode(sup));
+    if (q.object.termType === "NamedNode") {
+      for (const sup of hierarchy.superClasses.get(q.object.value) ?? []) {
+        result.push(makeQuad(q.subject, namedNode(RDF_TYPE), namedNode(sup)));
+      }
     }
-    return;
+    return result;
   }
   for (const [prop, inverse] of hierarchy.entailed(p)) {
-    if (!inverse) add(q.subject, prop, q.object);
-    else if (q.object.termType !== "Literal") add(q.object, prop, q.subject);
+    if (!inverse) result.push(makeQuad(q.subject, namedNode(prop), q.object));
+    else if (q.object.termType !== "Literal") result.push(makeQuad(q.object as never, namedNode(prop), q.subject as never));
   }
+  return result;
+}
+
+/**
+ * Takes statements that were removed from the document out of an inferred graph, with what they entailed, but keeps
+ * every conclusion that a remaining statement still entails (a receive state that stops being the initial state is
+ * still a state). As each conclusion follows from a single statement, the statements that could still support it are
+ * few and found by index: the other types of the same element, or the same link stated with another property or in
+ * the other direction. `raw` is the document after the removal. Not for hierarchy statements.
+ */
+export function withdraw(removed: Iterable<Quad>, raw: Store, hierarchy: Hierarchy, inferred: Store): void {
+  for (const q of removed) {
+    for (const c of conclusions(q, hierarchy)) {
+      if (!supported(c, raw, hierarchy)) inferred.removeQuad(c);
+    }
+  }
+}
+
+/** Whether a statement of the document entails `c`. */
+function supported(c: Quad, raw: Store, hierarchy: Hierarchy): boolean {
+  if (c.predicate.value === RDF_TYPE) {
+    if (c.object.termType !== "NamedNode") return raw.has(c);
+    for (const type of raw.getObjects(c.subject, namedNode(RDF_TYPE), null)) {
+      if (type.termType === "NamedNode" && hierarchy.isSubClassOf(type.value, c.object.value)) return true;
+    }
+    return false;
+  }
+  for (const [q, inverse] of hierarchy.entailers(c.predicate.value)) {
+    if (!inverse) {
+      if (raw.has(makeQuad(c.subject, namedNode(q), c.object))) return true;
+    } else if (c.object.termType !== "Literal" && raw.has(makeQuad(c.object as never, namedNode(q), c.subject as never))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
