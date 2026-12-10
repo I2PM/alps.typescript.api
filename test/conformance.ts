@@ -45,6 +45,7 @@ export async function modelFiles(path: string): Promise<Map<string, string>> {
   return new Map([
     ["load-issues.txt", text(doc.loadIssues.map((i) => `${i.kind} ${i.line} ${i.occurrences} | ${oneLine(i.message)}`))],
     ["reading.txt", text(reading(doc))],
+    ["validation.txt", text(doc.validate().issues.map((i) => `${i.severity} ${i.rule} ${i.elementIri} | ${oneLine(i.message)}`))],
   ]);
 }
 

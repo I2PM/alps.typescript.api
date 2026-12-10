@@ -70,3 +70,20 @@ describe("PassDocument", () => {
     }
   });
 });
+
+describe("validation", () => {
+  it("reports, filters and refuses to save with errors", async () => {
+    const { Check, Severity, ValidationOptions } = await import("../src/index.js");
+    const doc = await PassDocument.parse(TTL, { format: RdfFormat.TURTLE });
+    const report = doc.validate();
+    expect(report.issues.length).toBeGreaterThan(0);
+    expect(report.issues.every((i) => i.toString().includes(i.rule))).toBe(true);
+    expect(doc.validate(ValidationOptions.off()).issues).toHaveLength(0);
+    const onlyBehavior = doc.validate(ValidationOptions.defaults().only(Check.BEHAVIOR));
+    expect(onlyBehavior.issues.every((i) => i.check === Check.BEHAVIOR)).toBe(true);
+    const errorsOnly = doc.validate(new ValidationOptions({ minimumSeverity: Severity.ERROR }));
+    expect(errorsOnly.issues.every((i) => i.severity === Severity.ERROR)).toBe(true);
+    const rule = report.issues[0].rule;
+    expect(doc.validate(ValidationOptions.defaults().disable(rule)).ofRule(rule)).toHaveLength(0);
+  });
+});

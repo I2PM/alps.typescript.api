@@ -14,12 +14,22 @@ export async function loadDocument(path: string, options: LoadOptions = {}): Pro
 
 /**
  * Saves a document. The format defaults to the one the file name suggests; links are written in both directions
- * unless `links` is Links.AS_STATED. The text is produced first, so a failure leaves an existing file intact.
+ * unless `links` is Links.AS_STATED. With the document's validation options, it is validated first and, with
+ * rejectSaveWithErrors, not saved if it has errors. The text is produced first, so a failure leaves an existing file
+ * intact.
  */
 export async function saveDocument(doc: PassDocument, path: string,
                                    options: { format?: RdfFormat; links?: Links } = {}): Promise<void> {
   const format = options.format ?? formatFromFileName(path);
   if (!format) throw new Error(`Cannot tell the format from the file name: ${path}`);
+  const validation = doc.validationOptions;
+  if (validation.validateOnSave && validation.enabled) {
+    const report = doc.validate();
+    validation.onReport(report);
+    if (validation.rejectSaveWithErrors && !report.conforms) {
+      throw new Error(`Not saved: validation found ${report.errors.length} error(s)\n${report}`);
+    }
+  }
   const text = await doc.serialize(format, options.links ?? Links.BOTH_DIRECTIONS);
   await writeFile(path, text, "utf8");
 }

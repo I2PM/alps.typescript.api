@@ -29,6 +29,14 @@ export {
 } from "./elements.js";
 export { Alps, StandardPass } from "./generated/vocab.js";
 export {
+  Check,
+  Severity,
+  ValidationIssue,
+  ValidationOptions,
+  ValidationReport,
+  type ValidationSettings,
+} from "./validation.js";
+export {
   InvalidIriError,
   IriHandling,
   Links,

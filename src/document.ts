@@ -17,6 +17,8 @@ import {
   formatFromFileName,
 } from "./issues.js";
 import { checkLiterals } from "./literalCheck.js";
+import { ValidationOptions, type ValidationReport } from "./validation.js";
+import { validate } from "./validator.js";
 
 const { namedNode, literal, quad } = DataFactory;
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -34,6 +36,11 @@ export interface LoadOptions {
   iriHandling?: IriHandling;
   /** Told about every load issue as it is found. */
   onIssue?: (issue: LoadIssue) => void;
+  /**
+   * The document's validation options; with validateOnLoad the document is validated right after loading and the
+   * report goes to onReport.
+   */
+  validation?: ValidationOptions;
 }
 
 /**
@@ -48,6 +55,8 @@ export class PassDocument {
   private hierarchyCache: Hierarchy | undefined;
   private readonly views = new Map<string, PassElement>();
   private readonly prefixes: Record<string, string>;
+  /** Which checks validate() runs, and whether validation runs on load and save. */
+  validationOptions: ValidationOptions = ValidationOptions.defaults();
 
   private constructor(private readonly raw: Store, readonly baseIri: string,
                       readonly loadIssues: readonly LoadIssue[] = [], prefixes: Record<string, string> = {}) {
@@ -101,7 +110,12 @@ export class PassDocument {
     if (issues.length) console.warn(`Loaded ${name || "a document"} with ${issues.length} issue(s); first: ${issues[0].message}`);
     const declared = raw.getSubjects(namedNode(RDF_TYPE), namedNode(OWL + "Ontology"), null)
       .filter((s) => s.termType === "NamedNode").map((s) => s.value).sort();
-    return new PassDocument(raw, declared[0] ?? baseIri, issues);
+    const doc = new PassDocument(raw, declared[0] ?? baseIri, issues);
+    if (options.validation) {
+      doc.validationOptions = options.validation;
+      if (options.validation.validateOnLoad && options.validation.enabled) options.validation.onReport(doc.validate());
+    }
+    return doc;
   }
 
   // ---------------------------------------------------------------- reading
@@ -169,6 +183,16 @@ export class PassDocument {
   /** Adds a new, empty process model. New elements get the IRI `<base IRI>#<id>`. */
   createProcessModel(id: string): ProcessModel {
     return this._createElement(id, StandardPass.PASSProcessModel) as ProcessModel;
+  }
+
+  // ---------------------------------------------------------------- validation
+
+  /**
+   * Checks the document and returns what was found; never changes it. Without options, the document's
+   * validationOptions decide which checks run.
+   */
+  validate(options?: ValidationOptions): ValidationReport {
+    return validate(this, options ?? this.validationOptions);
   }
 
   // ---------------------------------------------------------------- saving

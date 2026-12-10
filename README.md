@@ -6,14 +6,14 @@ A TypeScript library to load, inspect, edit and save **subject-oriented process 
 counterpart of [alps.java.api](https://github.com/I2PM/alps.java.api) and
 [alps.python.api](https://github.com/I2PM/alps.python.api), built on [N3.js](https://github.com/rdfjs/N3.js).
 
-> **Status: in development (0.1.0-dev.0), not released.** Loading, inference, the typed views, editing and saving
-> work, and give exactly the results of the reference on the shared conformance suite and on 30 real models. Not
-> there yet: validation, snapshots, SiSi. The API may still change.
+> **Status: in development (0.1.0-dev.0), not released.** Loading, inference, the typed views, editing, saving and
+> validation work, and give exactly the results of the reference on the shared conformance suite and on 30 real
+> models. Not there yet: snapshots, SiSi. The API may still change.
 
 ## Quick start
 
 ```ts
-import { loadDocument, saveDocument, StateKind, StandardPass } from "alps-typescript-api/node";
+import { loadDocument, saveDocument, Check, StateKind, ValidationOptions } from "alps-typescript-api/node";
 
 const doc = await loadDocument("order-process.owl");     // RDF/XML, JSON-LD, Turtle, N-Triples
 
@@ -37,6 +37,11 @@ work.isEndState = true;
 work.setValue("http://www.imi.kit.edu/abstract-pass-ont#hasSimpleSimDurationMeanValue", "PT10M",
   "http://www.w3.org/2001/XMLSchema#dayTimeDuration");
 
+// validation: the same checks, rules and messages as in Java and Python
+const report = doc.validate();
+for (const issue of report.issues) console.log(issue.severity, issue.rule, issue.message);
+doc.validationOptions = new ValidationOptions({ rejectSaveWithErrors: true }).without(Check.INTERACTION);
+
 await saveDocument(doc, "out.owl");                       // links in both directions; { links: Links.AS_STATED }
 ```
 
@@ -57,6 +62,9 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
 - Editing that keeps the model consistent and writes what the PASS tools write; cascading delete.
 - Tolerant loading: invalid IRIs are repaired the same way as in Java and Python and reported, or refused with
   `IriHandling.STRICT`; values that do not match their datatype are kept and reported.
+- Validation in five groups of checks (structure via the bundled SHACL shapes, contradictions, link types,
+  behavior, interaction), with severities and stable rule names; on demand, on load or before saving. The few SHACL
+  features the shapes use are evaluated directly, so no SHACL engine is needed and validation is synchronous.
 - `StandardPass` and `Alps`: the IRIs of all ontology terms, named as in Java and Python.
 - What the library needs from the ontologies is generated into the package (`npm run generate`), so nothing is
   parsed at startup.
@@ -65,10 +73,10 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
 
 `test/conformance.test.ts` checks the library against the shared conformance suite,
 [alps.conformance](https://github.com/I2PM/alps.conformance) (found next to this project or through
-`ALPS_CONFORMANCE`): how every model reads, its load issues, and the statements every editing scenario saves.
-`test/realModels.test.ts` does the same for folders of real models (see the comment in the file); on 2026-12-10
-all 30 real models read the same as in Java. Validation, snapshot and SiSi results are compared once those parts
-exist.
+`ALPS_CONFORMANCE`): how every model reads, its load issues, its validation findings, and the statements every
+editing scenario saves. `test/realModels.test.ts` does the same for folders of real models (see the comment in the
+file); on 2026-12-10 all 30 real models read and validate the same as in Java. Snapshot and SiSi results are
+compared once those parts exist.
 
 ## Development
 
