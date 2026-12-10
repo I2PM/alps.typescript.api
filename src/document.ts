@@ -290,7 +290,9 @@ export class PassDocument {
     if (hierarchyChanged) this.hierarchyCache = undefined;
     const incremental = this.inferred !== undefined && !hierarchyChanged;
     if (incremental) inferFrom(statement, this.hierarchy, this.inferred!);
-    this.changed(predicate === RDF_TYPE || hierarchyChanged, incremental);
+    // a new type changes the view of that element only; a hierarchy statement possibly every view
+    if (predicate === RDF_TYPE) this.views.delete(subject.value);
+    this.changed(hierarchyChanged, incremental);
   }
 
   /** @internal Removals recompute the inferences (when next read): what a removed statement entailed may still follow from others. */
@@ -299,7 +301,8 @@ export class PassDocument {
     if (!this.raw.has(statement)) return;
     this.raw.removeQuad(statement);
     if (HIERARCHY_PROPERTIES.has(predicate)) this.hierarchyCache = undefined;
-    this.changed(predicate === RDF_TYPE || HIERARCHY_PROPERTIES.has(predicate));
+    if (predicate === RDF_TYPE) this.views.delete(subject.value);
+    this.changed(HIERARCHY_PROPERTIES.has(predicate));
   }
 
   /**
