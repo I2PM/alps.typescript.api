@@ -55,7 +55,3 @@ fixed before the release:
   JavaScript parsers lowercase them, which decided which label was shown. Any tag stays readable.
 - JSON-LD is written from the statements directly: a language tag that is not BCP 47 (such as `en_US`) made saving
   fail.
-
-Known issue: `language-tags.owl` of the suite expects alps.java.api's label for elements without an English or
-untagged label, which depends on the order of statements (and in snapshots changes between runs); this library
-shows the one with the smallest language tag (see the README).
