@@ -1,6 +1,6 @@
 // The conformance suite (alps.conformance): every model reads as the reference says, and every editing scenario
 // writes exactly the expected statements. The suite is found through ALPS_CONFORMANCE, else next to this project.
-// Files for features this library does not have yet (validation, snapshots, SiSi) are not compared yet.
+// Every file the suite has for a model is compared (FORMAT.md in alps.conformance).
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";

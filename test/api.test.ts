@@ -161,7 +161,8 @@ describe("validation details as Java", () => {
 });
 
 describe("model check", () => {
-  const EXAMPLE5 = join(import.meta.dirname, "..", "..", "alps.conformance", "models", "basic", "Example5.owl");
+  const EXAMPLE5 = join(process.env.ALPS_CONFORMANCE ?? join(import.meta.dirname, "..", "..", "alps.conformance"),
+    "models", "basic", "Example5.owl");
   const example5 = () => loadDocument(EXAMPLE5);
 
   it.skipIf(!existsSync(EXAMPLE5))("sorts the findings into the sections of the add-in", async () => {

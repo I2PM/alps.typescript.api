@@ -6,9 +6,21 @@ A TypeScript library to load, inspect, edit and save **subject-oriented process 
 counterpart of [alps.java.api](https://github.com/I2PM/alps.java.api) and
 [alps.python.api](https://github.com/I2PM/alps.python.api), built on [N3.js](https://github.com/rdfjs/N3.js).
 
-> **Status: in development (0.1.0-dev.0), not released.** Loading, inference, the typed views, editing, saving,
-> validation, snapshots and SiSi work, and give exactly the results of the reference on the shared conformance suite
-> and on 30 real models. The API may still change.
+> **Version 1.1.1**, the counterpart of alps.java.api 1.1.1 (named after Standard PASS 1.1.0, which it implements
+> together with ALPS 0.9.0). It offers everything the Java library does: loading, inference, typed views, editing,
+> saving, validation, snapshots, and SiSi with its model check. All give exactly the Java library's results, on every
+> model of the shared conformance suite (in Node and in a browser) and on 30 real models, and statement for statement
+> when editing. Within version 1, everything except `sisi` keeps its compatibility: minor versions only add. SiSi is
+> experimental, like its Java port, and may still change. See [CHANGELOG.md](CHANGELOG.md).
+
+## Installing
+
+```sh
+npm install https://github.com/I2PM/alps.typescript.api/releases/download/v1.1.1/alps-typescript-api-1.1.1.tgz
+```
+
+or, from a clone, `npm install` (which builds `dist/`) and `npm pack`. Node.js 22 or later, or any current browser
+through a bundler; the dependencies are N3.js, jsonld, jsonld-streaming-parser and rdfxml-streaming-parser.
 
 ## Quick start
 
@@ -104,10 +116,21 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
 `test/conformance.test.ts` checks the library against the shared conformance suite,
 [alps.conformance](https://github.com/I2PM/alps.conformance) (found next to this project or through
 `ALPS_CONFORMANCE`): how every model reads, its load issues, its validation findings, its snapshot, its SiSi
-reports, and the statements every editing scenario saves. `npm run browser-test` bundles a page that runs the same comparison in a browser (open http://localhost:8123/); on
-2026-12-10 all 308 checks on the suite's 28 models passed in Chromium, including saving in all four formats.
-`test/realModels.test.ts` does the same for folders of real models (see the comment in the
-file); on 2026-12-10 all 30 real models read, validate, snapshot and simulate the same as in Java.
+reports, and the statements every editing scenario saves. `npm run browser-test` bundles a page that runs the same comparison in a browser (open
+http://localhost:8123/); on 2026-12-16 all 507 checks on the suite's 39 models passed in Chromium, including saving
+in all four formats. `test/realModels.test.ts` does the same for folders of real models (see the comment in the
+file); on 2026-12-16 all 30 real models read, validate, snapshot and simulate the same as in Java.
+
+Where JavaScript's own tools differ from Java's, the library does what Java does: RDF/XML is decoded with Java's
+single-byte charsets and UTF-16 rules (TextDecoder follows the WHATWG mappings), IRIs are split into namespace and
+local name as Jena splits them, strings are ordered by UTF-16 code units, and numbers are formatted, rounded and
+summed as in Java. Known differences of the platform:
+
+- Direct changes of `rawGraph` (outside the element views) are noticed by `revision` and `currentValidation` only
+  when they change its number of statements; Java notices every change of its raw model.
+- RDF/XML in a multi-byte charset other than UTF-8 and UTF-16 (Shift_JIS, GB18030, ...) is decoded by TextDecoder,
+  which may treat invalid byte sequences differently from Java. A charset that Java does not know but TextDecoder
+  does is decoded with it, where Java falls back to UTF-8.
 
 ## Development
 
@@ -119,7 +142,8 @@ npm run generate    # after replacing an ontology in resources/
 npm run browser-test  # the conformance suite in a browser, at http://localhost:8123/
 ```
 
-Requires Node.js 20 or later.
+Requires Node.js 22 or later. `.github/workflows/ci.yml` runs the type check and the tests, with the
+conformance suite checked out next to this project, on Node.js 22, 24 and 26.
 
 ## Related projects
 

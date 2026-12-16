@@ -1,0 +1,47 @@
+# Changelog
+
+## 1.1.1 (unreleased)
+
+The first release: the TypeScript counterpart of alps.java.api 1.1.1, built on N3.js, for Node.js and browsers. Its
+version follows the Java library, and through it Standard PASS 1.1.0.
+
+- Load and save RDF/XML, JSON-LD, Turtle and N-Triples; RDF/XML and JSON-LD are told apart by content. In a browser
+  (or anywhere without files) `PassDocument.parse` and `doc.serialize` work on text and bytes; `alps-typescript-api/node`
+  adds `loadDocument` and `saveDocument` for files. Loading is asynchronous, everything after it synchronous.
+- Typed views of process models, layers, subjects, behaviors, states, transitions, conditions, message
+  specifications and message exchanges, with kinds (enums) for their variants.
+- Reading through inference over the bundled Standard PASS 1.1.0 and ALPS 0.9.0 ontologies (class and property
+  hierarchies, inverse properties), so links read from both ends. What the library needs from the ontologies is
+  generated into the package, so nothing is parsed at startup.
+- Editing that keeps the model consistent, and cascading delete. The inferences are kept up to date edit by edit,
+  so building or changing large models stays fast (1,000 states in about 0.15 s, 1,000 deletions in 0.3 s).
+- Saving writes links in both directions by default (`Links.AS_STATED` for exact output).
+- Tolerant loading: invalid IRIs are repaired and reported (or refused with `IriHandling.STRICT`); values that do
+  not match their datatype are kept and reported, at the line Jena names.
+- Validation (`doc.validate()`): structure (the bundled SHACL shapes, evaluated directly, so no SHACL engine is
+  needed and validation is synchronous), contradictions, link types, behaviors and interaction; switchable, and
+  optionally run on load or before saving. `doc.revision` and `doc.currentValidation`; `validate()` reuses its last
+  report while the document is unchanged.
+- Snapshots (`model.snapshot()`): frozen copies whose objects point to each other directly, with timeouts as
+  durations read like Java's `Duration.parse`.
+- SiSi (`sisi`, experimental, like its Java port): the model check and simulation of the ALPS Visio add-in, with
+  reports as text and CSV, and `sisi.modelCheck` with the Model Check button's settings, sections, advice and JSON.
+- `setLogger` for the library's messages; `StandardPass` and `Alps`: the IRIs of all ontology terms.
+
+Reading, load issues, validation, snapshots and SiSi give alps.java.api 1.1.1's results on every model of the shared
+conformance suite, [alps.conformance](https://github.com/I2PM/alps.conformance), in Node and in a browser, and on 30
+real models; editing writes the same statements in every scenario of the suite. The suite found these differences,
+fixed before the release:
+
+- RDF/XML is decoded as Java decodes it. TextDecoder follows the WHATWG mappings: it read ISO-8859-1 and US-ASCII as
+  windows-1252, ISO-8859-9 as windows-1254, UTF-16 without a byte order mark as little-endian, and the unassigned
+  bytes of windows-1250 and windows-1252 as C1 controls. ISO-8859-x, windows-125x, KOI8 and the IBM code pages now
+  use Java's tables (unassigned bytes become U+FFFD).
+- JSON-LD: only the default graph is read, as in Java; named graphs were merged in.
+- The line of an invalid literal is the one Java names: in Turtle where the literal starts, in RDF/XML where its
+  element is closed; in repaired JSON-LD it was line 1.
+- Durations as Java: duration literals with more than 2,147,483,647 years, months, days, hours or minutes are
+  invalid, and a timeout gives no duration where Java's `Duration.parse` leaves the range of a long of seconds.
+- Validation findings that tie in severity, rule and element are ordered by message. IRIs are split into namespace
+  and local name as Jena splits them (`...#1Subject` is not in the Standard PASS namespace). An element counts as
+  part of the document when it appears in any position of its statements, also as a predicate.

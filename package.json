@@ -1,6 +1,6 @@
 {
   "name": "alps-typescript-api",
-  "version": "0.1.0-dev.0",
+  "version": "1.1.1",
   "description": "Load, inspect, edit and save subject-oriented process models (PASS) as defined by the Standard PASS and ALPS ontologies. The TypeScript counterpart of alps.java.api and alps.python.api.",
   "license": "MIT",
   "author": "Matthes Elstermann",
@@ -19,16 +19,21 @@
   },
   "files": [
     "dist",
+    "src",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "repository": {
     "type": "git",
     "url": "https://github.com/I2PM/alps.typescript.api.git"
+  },
+  "homepage": "https://github.com/I2PM/alps.typescript.api#readme",
+  "bugs": {
+    "url": "https://github.com/I2PM/alps.typescript.api/issues"
   },
   "keywords": [
     "PASS",
@@ -41,11 +46,12 @@
     "OWL"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "generate": "node tools/generate.mjs",
-    "browser-test": "esbuild browser-test/main.ts --bundle --format=esm --platform=browser --sourcemap --outfile=browser-test/main.js && node tools/serve.mjs"
+    "browser-test": "esbuild browser-test/main.ts --bundle --format=esm --platform=browser --sourcemap --outfile=browser-test/main.js && node tools/serve.mjs",
+    "prepare": "npm run build"
   },
   "dependencies": {
     "jsonld": "^9.0.0",
