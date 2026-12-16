@@ -1,0 +1,51 @@
+# Test alps.typescript.api against the shared conformance suite (alps.conformance), on every Node.js LTS line that
+# "engines" allows. The suite is checked out next to this project, where the tests look for it (../alps.conformance);
+# ALPS_CONFORMANCE names it explicitly. The real models of test/realModels.test.ts are not available here (ALPS_COMPARE
+# is not set), so that test is skipped.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node-version: ['22', '24', '26']
+        include:
+          - os: windows-latest
+            node-version: '24'
+    env:
+      ALPS_CONFORMANCE: ${{ github.workspace }}/alps.conformance
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: alps.typescript.api
+      - uses: actions/checkout@v4
+        with:
+          repository: I2PM/alps.conformance
+          path: alps.conformance
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+          cache-dependency-path: alps.typescript.api/package-lock.json
+      - name: Install (and build dist/)
+        working-directory: alps.typescript.api
+        run: npm ci
+      - name: Conformance suite present
+        shell: bash
+        run: test -f "$ALPS_CONFORMANCE/FORMAT.md"
+      - name: Type check
+        working-directory: alps.typescript.api
+        run: npx tsc --noEmit -p .
+      - name: Test
+        working-directory: alps.typescript.api
+        run: npx vitest run
+      - name: Package contents
+        working-directory: alps.typescript.api
+        run: npm pack --dry-run
