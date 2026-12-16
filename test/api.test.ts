@@ -160,6 +160,19 @@ describe("validation details as Java", () => {
     expect(await bad.serialize(RdfFormat.TURTLE)).toContain("<http://example.org/p/9>");
   });
 
+  it("gives language tags Jena's case", async () => {
+    const { jenaLangTag } = await import("../src/langTag.js");
+    const cases: [string, string][] = [["en-us", "en-US"], ["zh-hant-tw", "zh-Hant-TW"], ["de-a-xyz", "de-a-xyz"],
+      ["sgn-be-fr", "sgn-BE-FR"], ["en-gb-oed", "en-GB-oed"], ["i-klingon", "i-klingon"], ["x-private", "x-private"],
+      ["en-latn-latn", "en-Latn-latn"], ["ab-cd-ef", "ab-CD-EF"], ["en-us-a", "en-US-a"], ["en-abcd-efgh", "en-Abcd-efgh"],
+      ["qaa-qaaa-qm", "qaa-Qaaa-QM"], ["en-us-latn-cd", "en-US-Latn-CD"], ["en_us", "en_us"], ["123", "123"], ["", ""]];
+    for (const [tag, jena] of cases) expect(jenaLangTag(tag), tag).toBe(jena);
+    const doc = await PassDocument.parse(`${TTL}
+<http://example.org/m#S> <${StandardPass.hasModelComponentLabel}> "Kunde"@DE-at , "client"@zh-hant-TW .`,
+    { format: RdfFormat.TURTLE });
+    expect([...(doc.elementById("S") as Subject).labels.keys()].sort()).toEqual(["de-AT", "zh-Hant-TW"]);
+  });
+
   it("decodes single-byte charsets as Java does", async () => {
     const { decode } = await import("../src/iriRepair.js");
     const bytes = (encoding: string, ...high: number[]) =>

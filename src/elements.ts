@@ -13,6 +13,7 @@ import { DataFactory, type Literal, type NamedNode, type Term } from "n3";
 import { Alps, StandardPass as SP } from "./generated/vocab.js";
 import type { PassDocument } from "./document.js";
 import { ProcessSnapshot } from "./snapshot.js";
+import { jenaLangTag } from "./langTag.js";
 
 const { namedNode, literal } = DataFactory;
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -114,11 +115,14 @@ export class PassElement {
     this._setString(SP.hasModelComponentID, value);
   }
 
-  /** All labels (hasModelComponentLabel) by language tag ('' for none). */
+  /** All labels (hasModelComponentLabel) by language tag ('' for none), the tags in Jena's case (see jenaLangTag). */
   get labels(): Map<string, string> {
     const result = new Map<string, string>();
     const literals = this._literalsOf(SP.hasModelComponentLabel).sort((a, b) => cmp(a.value, b.value));
-    for (const l of literals) if (!result.has(l.language)) result.set(l.language, l.value);
+    for (const l of literals) {
+      const language = jenaLangTag(l.language);
+      if (!result.has(language)) result.set(language, l.value);
+    }
     return result;
   }
 

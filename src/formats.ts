@@ -77,10 +77,14 @@ export async function serialize(store: Store, format: RdfFormat, prefixes: Recor
   }
   if (format === RdfFormat.JSON_LD) {
     const jsonld = (await import("jsonld")).default;
-    const writer = new N3Writer({ format: "N-Quads" });
-    writer.addQuads(quads);
-    const nquads = await new Promise<string>((resolve, reject) => writer.end((e, r) => e ? reject(e) : resolve(r ?? "")));
-    const expanded = await jsonld.fromRDF(nquads, { format: "application/n-quads" });
+    // the quads as a dataset, not as N-Quads text: jsonld's N-Quads parser refuses language tags that are not
+    // BCP 47 (such as en_US), which Jena writes and reads in JSON-LD
+    const term = (t: Quad["subject"] | Quad["object"]) => t.termType === "Literal"
+      ? { termType: "Literal", value: t.value, language: t.language, datatype: { termType: "NamedNode", value: t.datatype.value } }
+      : { termType: t.termType, value: t.value };
+    const dataset = quads.map((q) => ({ subject: term(q.subject), predicate: term(q.predicate), object: term(q.object),
+      graph: { termType: "DefaultGraph", value: "" } }));
+    const expanded = await jsonld.fromRDF(dataset as never);
     return JSON.stringify(expanded, null, 2) + "\n";
   }
   return rdfXml(quads, prefixes);

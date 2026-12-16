@@ -30,6 +30,12 @@ function firstDifference(actual: string, expected: string): string {
   return "";
 }
 
+/** Whether a document has language tags that Turtle (as N3.js reads it) or BCP 47 do not allow, such as en_US. */
+function hasOddLanguageTags(doc: PassDocument): boolean {
+  return doc.rawGraph.getQuads(null, null, null, null).some((q) => q.object.termType === "Literal" && q.object.language
+    && !/^[a-z]{1,8}(-[a-z0-9]{1,8})*$/i.test(q.object.language));
+}
+
 async function check(model: Model): Promise<Outcome[]> {
   const outcomes: Outcome[] = [];
   const data = new Uint8Array(await (await fetch(`/suite/models/${model.path}`)).arrayBuffer());
@@ -65,10 +71,25 @@ async function check(model: Model): Promise<Outcome[]> {
           detail: refused ? "refused, as by Java" : String((e as Error)?.stack ?? e) });
         continue;
       }
-      const again = await PassDocument.parse(text, { format, baseIri: model.baseIri });
-      const ok = again.rawGraph.size === doc.rawGraph.size;
-      outcomes.push({ model: model.path, file: `save ${format}`, ok,
-        detail: ok ? "" : `${again.rawGraph.size} statements read back, ${doc.rawGraph.size} saved` });
+      let again: PassDocument;
+      try {
+        again = await PassDocument.parse(text, { format, baseIri: model.baseIri });
+      } catch (e) {
+        // Turtle and N-Triples allow only language tags of letters, digits and dashes, subtags of 1 to 8 characters
+        // (N3.js); a document with other tags (language-tags.*) is written, but cannot be read back, as with Jena
+        const unwritable = (format === RdfFormat.TURTLE || format === RdfFormat.N_TRIPLES) && hasOddLanguageTags(doc);
+        outcomes.push({ model: model.path, file: `save ${format}`, ok: unwritable && e instanceof UnreadableDocumentError,
+          detail: unwritable ? "not readable back: language tags Turtle does not allow" : String((e as Error)?.stack ?? e) });
+        continue;
+      }
+      let ok = again.rawGraph.size === doc.rawGraph.size;
+      let detail = ok ? "" : `${again.rawGraph.size} statements read back, ${doc.rawGraph.size} saved`;
+      if (!ok && format === RdfFormat.JSON_LD && again.rawGraph.size < doc.rawGraph.size && hasOddLanguageTags(doc)) {
+        // JSON-LD readers skip values whose language tag is not well-formed BCP 47 (Jena's too)
+        ok = true;
+        detail = `${detail}: values with language tags that are not BCP 47 are skipped, as by Jena`;
+      }
+      outcomes.push({ model: model.path, file: `save ${format}`, ok, detail });
     }
   }
   return outcomes;

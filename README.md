@@ -117,8 +117,10 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
 [alps.conformance](https://github.com/I2PM/alps.conformance) (found next to this project or through
 `ALPS_CONFORMANCE`): how every model reads, its load issues, its validation findings, its snapshot, its SiSi
 reports, and the statements every editing scenario saves. `npm run browser-test` bundles a page that runs the same comparison in a browser (open
-http://localhost:8123/); on 2026-12-16 all 520 checks on the suite's 40 models passed in Chromium, including saving
-in all four formats (RDF/XML refuses a property IRI that does not end in an XML name, as Jena does). `test/realModels.test.ts` does the same for folders of real models (see the comment in the
+http://localhost:8123/); on 2026-12-16, 541 of the 546 checks on the suite's 42 models passed in Chromium, including
+saving in all four formats (RDF/XML refuses a property IRI that does not end in an XML name, as Jena does; tags that
+are not BCP 47 do not survive Turtle and JSON-LD, with Jena neither). The five others are the label choice of
+`language-tags.owl` described below, which also fails in Node. `test/realModels.test.ts` does the same for folders of real models (see the comment in the
 file); on 2026-12-16 all 30 real models read, validate, snapshot and simulate the same as in Java.
 
 Where JavaScript's own tools differ from Java's, the library does what Java does: RDF/XML is decoded with Java's
@@ -131,6 +133,14 @@ summed as in Java. Known differences of the platform:
 - RDF/XML in a multi-byte charset other than UTF-8 and UTF-16 (Shift_JIS, GB18030, ...) is decoded by TextDecoder,
   which may treat invalid byte sequences differently from Java. A charset that Java does not know but TextDecoder
   does is decoded with it, where Java falls back to UTF-8.
+- Language tags: the JavaScript parsers lowercase them, and `labels` gives them in Jena's case again (`en-US`,
+  `zh-Hant-TW`). A tag that Jena can neither parse nor format (such as `EN_US`) keeps its case in Java, here it is
+  lowercase. Turtle and N-Triples with a tag of more than 8 characters per subtag (which Jena reads) are refused by
+  N3.js.
+- When an element has neither an English nor an untagged label, `label` gives the one with the smallest language tag
+  (as alps.python.api and alps.net.api do). alps.java.api 1.1.1 takes the first in Jena's order of the statements,
+  which depends on their order in the file, and in snapshots and SiSi the first of an immutable `Map` copy, whose
+  order changes from run to run. The suite's `language-tags.owl` expects Java's choice, so it fails here.
 
 ## Development
 
