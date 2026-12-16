@@ -147,6 +147,19 @@ describe("validation details as Java", () => {
     }
   });
 
+  it("writes RDF/XML with property names split as Jena does, and refuses properties without an XML name", async () => {
+    const doc = await PassDocument.parse(`${TTL}
+<http://example.org/m#A> <http://example.org/p#1value> "x" ; <urn:x-p:limit-5> "y" .`, { format: RdfFormat.TURTLE });
+    const xml = await doc.serialize(RdfFormat.RDF_XML, Links.AS_STATED);
+    expect(xml).toContain(":value>x</");
+    const again = await PassDocument.parse(xml, { format: RdfFormat.RDF_XML });
+    expect(again.rawGraph.size).toBe(doc.rawGraph.size);
+    const bad = await PassDocument.parse(`${TTL}
+<http://example.org/m#A> <http://example.org/p/9> "z" .`, { format: RdfFormat.TURTLE });
+    await expect(bad.serialize(RdfFormat.RDF_XML)).rejects.toThrow(/cannot be written in RDF\/XML/);
+    expect(await bad.serialize(RdfFormat.TURTLE)).toContain("<http://example.org/p/9>");
+  });
+
   it("decodes single-byte charsets as Java does", async () => {
     const { decode } = await import("../src/iriRepair.js");
     const bytes = (encoding: string, ...high: number[]) =>

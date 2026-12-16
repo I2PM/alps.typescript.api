@@ -117,8 +117,8 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
 [alps.conformance](https://github.com/I2PM/alps.conformance) (found next to this project or through
 `ALPS_CONFORMANCE`): how every model reads, its load issues, its validation findings, its snapshot, its SiSi
 reports, and the statements every editing scenario saves. `npm run browser-test` bundles a page that runs the same comparison in a browser (open
-http://localhost:8123/); on 2026-12-16 all 507 checks on the suite's 39 models passed in Chromium, including saving
-in all four formats. `test/realModels.test.ts` does the same for folders of real models (see the comment in the
+http://localhost:8123/); on 2026-12-16 all 520 checks on the suite's 40 models passed in Chromium, including saving
+in all four formats (RDF/XML refuses a property IRI that does not end in an XML name, as Jena does). `test/realModels.test.ts` does the same for folders of real models (see the comment in the
 file); on 2026-12-16 all 30 real models read, validate, snapshot and simulate the same as in Java.
 
 Where JavaScript's own tools differ from Java's, the library does what Java does: RDF/XML is decoded with Java's

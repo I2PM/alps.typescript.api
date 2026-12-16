@@ -5,6 +5,7 @@ import { Parser as N3Parser, Store, Writer as N3Writer, type Quad } from "n3";
 import { RdfXmlParser } from "rdfxml-streaming-parser";
 import { RdfFormat } from "./issues.js";
 import { isValid } from "./literalCheck.js";
+import { splitNamespaceXml } from "./jenaIri.js";
 
 /**
  * Parses text in a format into quads. Rejects with the parser's error. For RDF/XML, `literalLines` receives the line
@@ -90,14 +91,13 @@ function rdfXml(quads: Quad[], prefixes: Record<string, string>): string {
   const namespaces = new Map<string, string>([["http://www.w3.org/1999/02/22-rdf-syntax-ns#", "rdf"]]);
   for (const [prefix, ns] of Object.entries(prefixes)) if (prefix && !namespaces.has(ns)) namespaces.set(ns, prefix);
   const qname = (iri: string): [string, string] => {
-    const cut = Math.max(iri.lastIndexOf("#"), iri.lastIndexOf("/")) + 1;
-    let ns = iri.slice(0, cut);
-    let local = iri.slice(cut);
-    if (!/^[A-Za-z_][\w.-]*$/.test(local)) {
-      // the local part must be an XML name: move characters that are not into the namespace
-      const m = /[A-Za-z_][\w.-]*$/.exec(local);
-      ns = iri.slice(0, iri.length - (m ? m[0].length : 0));
-      local = m ? m[0] : "";
+    // split as Jena does: the local name is the longest XML name at the end
+    const cut = splitNamespaceXml(iri);
+    const ns = iri.slice(0, cut);
+    const local = iri.slice(cut);
+    if (!local) {
+      // as Jena, which refuses such a property too
+      throw new Error(`<${iri}> cannot be written in RDF/XML: it does not end in an XML name, which a property needs`);
     }
     if (!namespaces.has(ns)) namespaces.set(ns, `ns${namespaces.size}`);
     return [namespaces.get(ns)!, local];

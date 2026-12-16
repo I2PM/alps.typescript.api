@@ -55,7 +55,16 @@ async function check(model: Model): Promise<Outcome[]> {
   // saving: every format must read back to the same statements
   if (doc) {
     for (const format of Object.values(RdfFormat)) {
-      const text = await doc.serialize(format, Links.AS_STATED);
+      let text: string;
+      try {
+        text = await doc.serialize(format, Links.AS_STATED);
+      } catch (e) {
+        // a property IRI that does not end in an XML name cannot be written in RDF/XML (Jena refuses it as well)
+        const refused = format === RdfFormat.RDF_XML && String((e as Error)?.message).includes("cannot be written in RDF/XML");
+        outcomes.push({ model: model.path, file: `save ${format}`, ok: refused,
+          detail: refused ? "refused, as by Java" : String((e as Error)?.stack ?? e) });
+        continue;
+      }
       const again = await PassDocument.parse(text, { format, baseIri: model.baseIri });
       const ok = again.rawGraph.size === doc.rawGraph.size;
       outcomes.push({ model: model.path, file: `save ${format}`, ok,

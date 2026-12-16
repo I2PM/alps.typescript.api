@@ -43,5 +43,8 @@ fixed before the release:
 - Durations as Java: duration literals with more than 2,147,483,647 years, months, days, hours or minutes are
   invalid, and a timeout gives no duration where Java's `Duration.parse` leaves the range of a long of seconds.
 - Validation findings that tie in severity, rule and element are ordered by message. IRIs are split into namespace
-  and local name as Jena splits them (`...#1Subject` is not in the Standard PASS namespace). An element counts as
+  and local name as Jena splits them (`...#1Subject` is not in the Standard PASS namespace, and invalid-literal
+  messages name the property `#1value` as `value`). An element counts as
   part of the document when it appears in any position of its statements, also as a predicate.
+- RDF/XML is written with property names split as Jena splits them; a property IRI that does not end in an XML
+  name (such as `.../9`) is refused, as by Jena, instead of being written as XML that cannot be read back.
