@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.1 (unreleased)
+## 1.1.1 (2026-12-16)
 
 The first release: the TypeScript counterpart of alps.java.api 1.1.1, built on N3.js, for Node.js and browsers. Its
 version follows the Java library, and through it Standard PASS 1.1.0.
