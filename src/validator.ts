@@ -29,6 +29,7 @@ import {
 import { SCHEMA } from "./generated/schema.js";
 import { SHAPES_TURTLE } from "./generated/shapes.js";
 import { Alps, StandardPass } from "./generated/vocab.js";
+import { jenaLocalName, jenaNamespace } from "./jenaIri.js";
 import { Check, Severity, ValidationIssue, ValidationOptions, ValidationReport, severityAtLeast } from "./validation.js";
 
 const { namedNode, quad } = DataFactory;
@@ -66,12 +67,8 @@ export function localName(iri: string): string {
   return cut >= 0 && cut < iri.length - 1 ? iri.slice(cut + 1) : iri;
 }
 
-function namespace(iri: string): string {
-  return iri.slice(0, Math.max(iri.lastIndexOf("#"), iri.lastIndexOf("/")) + 1);
-}
-
 function inPassNamespace(term: Term): boolean {
-  return term.termType === "NamedNode" && PASS_NAMESPACES.some((ns) => term.value.startsWith(ns) && /^[^#/]+$/.test(term.value.slice(ns.length)));
+  return term.termType === "NamedNode" && PASS_NAMESPACES.includes(jenaNamespace(term.value));
 }
 
 // ---------------------------------------------------------------- the SHACL shapes
@@ -137,7 +134,8 @@ export function validate(doc: PassDocument, options: ValidationOptions): Validat
   }
   const unique = [...new Map(v.issues.map((i) => [i.key, i])).values()];
   const order = { [Severity.ERROR]: 0, [Severity.WARNING]: 1, [Severity.INFO]: 2 };
-  unique.sort((a, b) => order[a.severity] - order[b.severity] || cmp(a.rule, b.rule) || cmp(a.elementIri, b.elementIri));
+  unique.sort((a, b) => order[a.severity] - order[b.severity] || cmp(a.rule, b.rule) || cmp(a.elementIri, b.elementIri)
+    || cmp(a.message, b.message));
   return new ValidationReport(unique);
 }
 
@@ -182,7 +180,8 @@ class Validator {
       for (const focus of focusNodes.values()) {
         // only elements of this document, not individuals of the ontologies
         if (focus.termType !== "NamedNode") continue;
-        if (!this.raw.countQuads(focus, null, null, null) && !this.raw.countQuads(null, null, focus, null)) continue;
+        if (!this.raw.countQuads(focus, null, null, null) && !this.raw.countQuads(null, focus, null, null)
+          && !this.raw.countQuads(null, null, focus, null)) continue;
         const values = unique(this.graph.getObjects(focus, namedNode(shape.path), null));
         const result = (value?: Term) => {
           let message = `${this.describeIri(focus.value)}: ${shape.message}`;
@@ -206,8 +205,8 @@ class Validator {
     for (const q of this.raw.getQuads(null, namedNode(RDF_TYPE), null, null)) {
       if (q.subject.termType !== "NamedNode" || !inPassNamespace(q.object) || DEFINED_CLASSES.has(q.object.value)) continue;
       this.report(Check.STRUCTURE, "unknown-class", Severity.WARNING, q.subject.value, `${this.describeIri(q.subject.value)}:`
-        + ` is typed ${localName(q.object.value)}, which Standard PASS 1.1.0 and ALPS 0.9.0 do not define (in the`
-        + ` namespace <${namespace(q.object.value)}>)`);
+        + ` is typed ${jenaLocalName(q.object.value)}, which Standard PASS 1.1.0 and ALPS 0.9.0 do not define (in the`
+        + ` namespace <${jenaNamespace(q.object.value)}>)`);
     }
   }
 
@@ -218,7 +217,7 @@ class Validator {
       for (const [a, b] of DISJOINT) {
         if (this.hasType(e.node, a) && this.hasType(e.node, b)) {
           this.report(Check.CONTRADICTIONS, "disjoint-types", Severity.ERROR, e,
-            `is both ${localName(a)} and ${localName(b)}, which the ontology declares disjoint`);
+            `is both ${jenaLocalName(a)} and ${jenaLocalName(b)}, which the ontology declares disjoint`);
         }
       }
     }
@@ -230,7 +229,7 @@ class Validator {
     for (const q of this.raw.getQuads(null, null, null, null)) {
       const target = q.object;
       const p = q.predicate.value;
-      if (target.termType !== "NamedNode" || p === RDF_TYPE || !PASS_NAMESPACES.includes(namespace(p))) continue;
+      if (target.termType !== "NamedNode" || p === RDF_TYPE || !PASS_NAMESPACES.includes(jenaNamespace(p))) continue;
       if (!OBJECT_PROPERTIES.has(p)) continue;
       const subject = q.subject.termType === "NamedNode" ? this.doc.element(q.subject.value) : undefined;
       if (!subject) continue;
@@ -242,7 +241,7 @@ class Validator {
         // example) it is usually a reference that was never filled in
         const core = ranges.some((r) => CORE_KINDS.has(this.kindOf(r)));
         this.report(Check.LINK_TYPES, "link-target-missing", core ? Severity.WARNING : Severity.INFO, subject,
-          `${localName(p)} points to <${target.value}>, which is not described in this document`);
+          `${jenaLocalName(p)} points to <${target.value}>, which is not described in this document`);
         continue;
       }
       const types = this.graph.getObjects(target, namedNode(RDF_TYPE), null);
@@ -250,14 +249,14 @@ class Validator {
       if (hasPassType && !types.some((t) => inPassNamespace(t) && DEFINED_CLASSES.has(t.value))) continue; // see unknown-class
       if (!hasPassType) {
         this.report(Check.LINK_TYPES, "link-target-unknown-type", Severity.INFO, subject,
-          `${localName(p)} points to <${target.value}>, which has no Standard PASS or ALPS type`);
+          `${jenaLocalName(p)} points to <${target.value}>, which has no Standard PASS or ALPS type`);
         continue;
       }
       for (const r of ranges) {
         const expected = this.kindOf(r);
         if (!this.hasType(target, expected)) {
           this.report(Check.LINK_TYPES, "link-target-kind", Severity.WARNING, subject,
-            `${localName(p)} should point to a ${localName(expected)}, but points to ${this.describeIri(target.value)}`);
+            `${jenaLocalName(p)} should point to a ${jenaLocalName(expected)}, but points to ${this.describeIri(target.value)}`);
         }
       }
     }

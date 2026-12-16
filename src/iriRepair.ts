@@ -3,6 +3,7 @@
  * JsonLdIriRepair). The same invalid IRI is always repaired the same way, so repaired IRIs are stable across loads.
  */
 
+import { singleByteTable } from "./charsets.js";
 import { LoadIssue, LoadIssueKind } from "./issues.js";
 
 const RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -51,16 +52,17 @@ export function decode(data: Uint8Array): string {
   const match = XML_ENCODING.exec(head);
   if (match) {
     // As Java decodes: TextDecoder follows the WHATWG Encoding standard, which reads ISO-8859-1 and US-ASCII as
-    // windows-1252, maps windows-1252's five unassigned bytes to C1 controls, and reads UTF-16 without a byte
-    // order mark as little-endian.
+    // windows-1252, maps the unassigned bytes of windows-125x to C1 controls instead of U+FFFD, reads ISO-8859-9 as
+    // windows-1254, and reads UTF-16 without a byte order mark as little-endian.
     const label = match[1].toLowerCase();
     if (UTF16_BE.has(label)) return new TextDecoder("utf-16be").decode(data);
     if (UTF16_LE.has(label)) return new TextDecoder("utf-16le").decode(data);
-    if (LATIN1.has(label)) return String.fromCharCode(...data);
-    if (ASCII.has(label)) return Array.from(data, (b) => (b < 0x80 ? String.fromCharCode(b) : "�")).join("");
-    if (WINDOWS_1252.has(label)) {
-      return Array.from(data, (b) => String.fromCharCode(b >= 0x80 && b < 0xa0 ? WINDOWS_1252_HIGH[b - 0x80] : b)).join("");
-    }
+    if (LATIN1.has(label)) return singleBytes(data, (b) => b);
+    if (ASCII.has(label)) return singleBytes(data, (b) => (b < 0x80 ? b : 0xfffd));
+    if (WINDOWS_1252.has(label)) return singleBytes(data, (b) => (b >= 0x80 && b < 0xa0 ? WINDOWS_1252_HIGH[b - 0x80] : b));
+    // the other common single-byte charsets (ISO-8859-x, windows-125x, KOI8, IBM code pages) from Java's tables
+    const high = singleByteTable(label);
+    if (high) return singleBytes(data, (b) => (b < 0x80 ? b : high.charCodeAt(b - 0x80)));
     try {
       return new TextDecoder(match[1]).decode(data);
     } catch {

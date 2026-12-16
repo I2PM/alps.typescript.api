@@ -5,6 +5,7 @@
 
 import type { Literal, Quad } from "n3";
 import { LoadIssue, LoadIssueKind } from "./issues.js";
+import { jenaLocalName } from "./jenaIri.js";
 
 const XSD = "http://www.w3.org/2001/XMLSchema#";
 const RDF_LANG_STRING = "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString";
@@ -96,10 +97,10 @@ export function checkLiterals(quads: Iterable<Quad>, sourceText: string | undefi
     const key = JSON.stringify([q.object.value, q.object.datatype.value]);
     let entry = found.get(key);
     if (!entry) {
-      found.set(key, entry = { value: q.object.value, datatype: q.object.datatype.value, property: localName(q.predicate.value), element, count: 0 });
+      found.set(key, entry = { value: q.object.value, datatype: q.object.datatype.value, property: jenaLocalName(q.predicate.value), element, count: 0 });
     } else if (element < entry.element) {
       // name the same element whatever order the graph lists statements in
-      entry.property = localName(q.predicate.value);
+      entry.property = jenaLocalName(q.predicate.value);
       entry.element = element;
     }
     entry.count++;
@@ -115,9 +116,6 @@ function shortName(datatype: string): string {
   return datatype.startsWith(XSD) ? "xsd:" + datatype.slice(XSD.length) : `<${datatype}>`;
 }
 
-function localName(iri: string): string {
-  return iri.split(/[#/]/).pop() ?? iri;
-}
 
 function lineOf(text: string | undefined, value: string): number {
   if (!text || !value) return 0;

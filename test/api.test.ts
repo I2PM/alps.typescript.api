@@ -116,6 +116,50 @@ describe("validation", () => {
   });
 });
 
+describe("validation details as Java", () => {
+  it("counts an element as part of the document when it appears in any position of its statements", async () => {
+    const doc = await PassDocument.parse(`${TTL}
+<http://example.org/m#A> <http://example.org/m#Linked> <http://example.org/m#E> .`, { format: RdfFormat.TURTLE });
+    // a type that only the graph with inferences holds, for an IRI the document uses only as a predicate
+    doc.graph.addQuad(DataFactory.quad(DataFactory.namedNode("http://example.org/m#Linked"),
+      DataFactory.namedNode("http://www.w3.org/1999/02/22-rdf-syntax-ns#type"), DataFactory.namedNode(StandardPass.Transition)));
+    const rules = doc.validate().issues.filter((i) => i.elementIri === "http://example.org/m#Linked").map((i) => i.rule);
+    expect(rules).toContain("transition-source");
+  });
+
+  it("splits IRIs into namespace and local name as Jena does", async () => {
+    const { jenaLocalName, jenaNamespace } = await import("../src/jenaIri.js");
+    expect(jenaLocalName(StandardPass.NS + "FullySpecifiedSubject")).toBe("FullySpecifiedSubject");
+    expect(jenaNamespace(StandardPass.NS + "1Subject")).toBe(StandardPass.NS + "1");
+    expect(jenaLocalName(StandardPass.NS + "Fully%20Specified")).toBe("Specified");
+    expect(jenaLocalName(StandardPass.NS + "Sub-ject.v2")).toBe("Sub-ject.v2");
+    expect(jenaLocalName("http://example.org/a/%41bc")).toBe("bc");
+    expect(jenaLocalName("http://example.org/x%2")).toBe("");
+    expect(jenaLocalName("mailto:abc")).toBe("bc");
+  });
+
+  it("orders findings that tie in severity, rule and element by message, by UTF-16 code units", async () => {
+    const doc = await PassDocument.parse(TTL, { format: RdfFormat.TURTLE });
+    const issues = doc.validate().issues;
+    for (let i = 1; i < issues.length; i++) {
+      const [a, b] = [issues[i - 1], issues[i]];
+      if (a.severity === b.severity && a.rule === b.rule && a.elementIri === b.elementIri) expect(a.message < b.message).toBe(true);
+    }
+  });
+
+  it("decodes single-byte charsets as Java does", async () => {
+    const { decode } = await import("../src/iriRepair.js");
+    const bytes = (encoding: string, ...high: number[]) =>
+      new Uint8Array([...new TextEncoder().encode(`<?xml version="1.0" encoding="${encoding}"?>`), ...high]);
+    const tail = (encoding: string, ...high: number[]) => decode(bytes(encoding, ...high)).slice(-high.length);
+    expect(tail("ISO-8859-15", 0xa4, 0xa6)).toBe("\u20ac\u0160");
+    expect(tail("windows-1250", 0x8a, 0x81, 0x98)).toBe("\u0160\ufffd\ufffd"); // TextDecoder: U+0081, U+0098
+    expect(tail("ISO-8859-9", 0x80, 0xfd)).toBe("\u0080\u0131"); // TextDecoder reads windows-1254: U+20AC
+    expect(tail("Cp1251", 0xc0)).toBe("\u0410");
+    expect(tail("KOI8-R", 0xc1)).toBe("\u0430");
+  });
+});
+
 describe("model check", () => {
   const EXAMPLE5 = join(import.meta.dirname, "..", "..", "alps.conformance", "models", "basic", "Example5.owl");
   const example5 = () => loadDocument(EXAMPLE5);
