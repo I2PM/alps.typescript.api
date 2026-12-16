@@ -4,14 +4,19 @@ import { JsonLdParser } from "jsonld-streaming-parser";
 import { Parser as N3Parser, Store, Writer as N3Writer, type Quad } from "n3";
 import { RdfXmlParser } from "rdfxml-streaming-parser";
 import { RdfFormat } from "./issues.js";
+import { isValid } from "./literalCheck.js";
 
-/** Parses text in a format into quads. Rejects with the parser's error. */
-export async function parseText(text: string, format: RdfFormat, baseIri: string): Promise<Quad[]> {
+/**
+ * Parses text in a format into quads. Rejects with the parser's error. For RDF/XML, `literalLines` receives the line
+ * of the first invalid literal of each value: where its element is closed, as the reference names it.
+ */
+export async function parseText(text: string, format: RdfFormat, baseIri: string,
+                                literalLines?: Map<string, number>): Promise<Quad[]> {
   if (format === RdfFormat.TURTLE || format === RdfFormat.N_TRIPLES) {
     return new N3Parser({ baseIRI: baseIri, format: format === RdfFormat.TURTLE ? "text/turtle" : "application/n-triples" })
       .parse(text);
   }
-  const parser = format === RdfFormat.RDF_XML ? new RdfXmlParser({ baseIRI: baseIri })
+  const parser = format === RdfFormat.RDF_XML ? rdfXmlParser(baseIri, literalLines)
     : new JsonLdParser({ baseIRI: baseIri });
   const quads: Quad[] = [];
   await new Promise<void>((resolve, reject) => {
@@ -22,6 +27,30 @@ export async function parseText(text: string, format: RdfFormat, baseIri: string
     parser.end();
   });
   return quads;
+}
+
+/**
+ * An RDF/XML parser that notes the XML parser's line when it gives an invalid literal: a literal's statement is given
+ * when its element is closed, and the line is then that of the end tag.
+ */
+function rdfXmlParser(baseIri: string, literalLines: Map<string, number> | undefined): RdfXmlParser {
+  const parser = new RdfXmlParser({ baseIRI: baseIri, trackPosition: true });
+  const sax = (parser as unknown as { saxParser?: { line?: unknown } }).saxParser;
+  if (!literalLines || !sax) return parser;
+  const push = parser.push.bind(parser);
+  parser.push = (chunk: unknown, encoding?: BufferEncoding): boolean => {
+    try {
+      const q = chunk as Quad | null;
+      if (q && q.object?.termType === "Literal" && typeof sax.line === "number" && !literalLines.has(q.object.value)
+          && !isValid(q.object)) {
+        literalLines.set(q.object.value, sax.line);
+      }
+    } catch {
+      // the line is only a hint; the text search names it then
+    }
+    return push(chunk, encoding);
+  };
+  return parser;
 }
 
 /** Turtle and N-Triples by extension; otherwise the content decides ('<' RDF/XML, '[' or '{' JSON-LD). */

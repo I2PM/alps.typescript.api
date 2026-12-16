@@ -56,6 +56,13 @@ const INTEGER_TYPES: Record<string, [bigint | undefined, bigint | undefined]> = 
   [XSD + "unsignedByte"]: [0n, 255n],
 };
 
+/** The values of the invalid literals among the quads. */
+export function invalidValues(quads: Iterable<Quad>): Set<string> {
+  const values = new Set<string>();
+  for (const q of quads) if (q.object.termType === "Literal" && !isValid(q.object)) values.add(q.object.value);
+  return values;
+}
+
 /** Whether a literal's lexical form is valid for its datatype (datatypes the check does not know are valid). */
 export function isValid(literal: Literal): boolean {
   const datatype = literal.datatype?.value;
@@ -76,8 +83,12 @@ export function isValid(literal: Literal): boolean {
   return pattern ? pattern.test(value) : true;
 }
 
-/** One issue per distinct (value, datatype), ordered by line. */
-export function checkLiterals(quads: Iterable<Quad>, sourceText: string | undefined): LoadIssue[] {
+/**
+ * One issue per distinct (value, datatype), ordered by line. The line of a value is the one the parser named
+ * (`literalLines`), else that of its first occurrence in the source text.
+ */
+export function checkLiterals(quads: Iterable<Quad>, sourceText: string | undefined,
+                              literalLines?: ReadonlyMap<string, number>): LoadIssue[] {
   const found = new Map<string, { value: string; datatype: string; property: string; element: string; count: number }>();
   for (const q of quads) {
     if (q.object.termType !== "Literal" || isValid(q.object)) continue;
@@ -93,7 +104,8 @@ export function checkLiterals(quads: Iterable<Quad>, sourceText: string | undefi
     }
     entry.count++;
   }
-  const issues = [...found.values()].map((f) => new LoadIssue(LoadIssueKind.LITERAL_INVALID, lineOf(sourceText, f.value),
+  const issues = [...found.values()].map((f) => new LoadIssue(LoadIssueKind.LITERAL_INVALID,
+    literalLines?.get(f.value) ?? lineOf(sourceText, f.value),
     f.value, "", f.count, `for ${shortName(f.datatype)} in ${f.property} of ${f.element}`));
   issues.sort((a, b) => (a.line || 1e9) - (b.line || 1e9) || (a.original < b.original ? -1 : a.original > b.original ? 1 : 0));
   return issues;

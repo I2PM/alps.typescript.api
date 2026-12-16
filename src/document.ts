@@ -16,7 +16,8 @@ import {
   UnreadableDocumentError,
   formatFromFileName,
 } from "./issues.js";
-import { checkLiterals } from "./literalCheck.js";
+import { checkLiterals, invalidValues } from "./literalCheck.js";
+import { turtleLiteralLines } from "./turtleScan.js";
 import { log } from "./logging.js";
 import { ValidationOptions, type ValidationReport } from "./validation.js";
 import { validate } from "./validator.js";
@@ -109,15 +110,23 @@ export class PassDocument {
     const source = format === RdfFormat.RDF_XML ? expandInternalEntities(scan!.text) : scan?.text ?? text;
     if (format === RdfFormat.RDF_XML) requireQualifiedRoot(source, name);
     let quads: Quad[];
+    const literalLines = new Map<string, number>();
     try {
-      quads = await parseText(source, format, baseIri);
+      quads = await parseText(source, format, baseIri, literalLines);
     } catch (e) {
       throw new UnreadableDocumentError(`Not a readable ${format} document: ${name}: ${(e as Error).message}`, { cause: e });
     }
     // as Java: only the default graph (JSON-LD may have named graphs)
     const raw = new Store(quads.filter((q) => q.graph.termType === "DefaultGraph").map((q) => quad(q.subject, q.predicate, q.object)));
-    // lines of invalid literals are searched in the text as written: repaired JSON-LD is written anew
-    issues.push(...checkLiterals(raw.getQuads(null, null, null, null), format === RdfFormat.JSON_LD ? text : source));
+    // The line of an invalid literal, as the reference names it: Turtle where the literal starts (the scan), RDF/XML
+    // where its element is closed (the parser). N-Triples and JSON-LD have none: the value is searched in the text as
+    // written (repaired JSON-LD is written anew); so too if the Turtle scan cannot make sense of the text.
+    if (format === RdfFormat.TURTLE) {
+      const lines = turtleLiteralLines(source, invalidValues(quads));
+      if (lines) for (const [value, line] of lines) literalLines.set(value, line);
+    }
+    issues.push(...checkLiterals(raw.getQuads(null, null, null, null), format === RdfFormat.JSON_LD ? text : source,
+      literalLines));
     for (const issue of issues) options.onIssue?.(issue);
     if (issues.length) log.warn(`Loaded ${name || "a document"} with ${issues.length} issue(s); first: ${issues[0].message}`);
     const declared = raw.getSubjects(namedNode(RDF_TYPE), namedNode(OWL + "Ontology"), null)
