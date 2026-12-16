@@ -3,7 +3,7 @@
  * JsonLdIriRepair). The same invalid IRI is always repaired the same way, so repaired IRIs are stable across loads.
  */
 
-import { singleByteTable } from "./charsets.js";
+import { decodeSingleByte } from "./charsets.js";
 import { LoadIssue, LoadIssueKind } from "./issues.js";
 
 const RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -14,26 +14,6 @@ const XML_ENCODING = /^<\?xml[^>]*encoding\s*=\s*["']([\w.:-]+)["']/;
 const UTF16_BE = new Set(["utf-16", "utf_16", "utf16", "unicode", "unicodebig", "utf-16be", "utf_16be", "x-utf-16be",
   "iso-10646-ucs-2", "unicodebigunmarked"]);
 const UTF16_LE = new Set(["utf-16le", "utf_16le", "x-utf-16le", "unicodelittleunmarked"]);
-const LATIN1 = new Set(["iso-8859-1", "iso8859_1", "iso_8859_1", "iso_8859-1", "iso8859-1", "8859_1", "latin1", "l1",
-  "ibm819", "ibm-819", "cp819", "csisolatin1", "819", "iso-ir-100", "iso_8859-1:1987"]);
-const ASCII = new Set(["us-ascii", "ascii", "iso646-us", "us", "cp367", "ibm367", "csascii", "default", "646",
-  "iso_646.irv:1983", "ansi_x3.4-1968", "ansi_x3.4-1986", "iso_646.irv:1991", "iso-ir-6"]);
-const WINDOWS_1252 = new Set(["windows-1252", "cp1252", "cp5348", "ibm-1252", "ibm1252"]);
-// as Java's windows-1252: the five unassigned bytes become U+FFFD
-const WINDOWS_1252_HIGH = [
-  0x20ac, 0xfffd, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0xfffd,
-  0x017d, 0xfffd, 0xfffd, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a,
-  0x0153, 0xfffd, 0x017e, 0x0178,
-];
-
-/** Decodes a single-byte encoding, one character per byte. */
-function singleBytes(data: Uint8Array, char: (b: number) => number): string {
-  const parts: string[] = [];
-  for (let i = 0; i < data.length; i += 8192) {
-    parts.push(String.fromCharCode(...Array.from(data.subarray(i, i + 8192), char)));
-  }
-  return parts.join("");
-}
 const REFERENCE = /^#?[\w.:-]+$/;
 /** Characters that are never allowed in an IRI (except brackets in an IPv6 host). */
 const FORBIDDEN = new Set(" \t\r\n[]{}|\\^`\"<>");
@@ -53,16 +33,13 @@ export function decode(data: Uint8Array): string {
   if (match) {
     // As Java decodes: TextDecoder follows the WHATWG Encoding standard, which reads ISO-8859-1 and US-ASCII as
     // windows-1252, maps the unassigned bytes of windows-125x to C1 controls instead of U+FFFD, reads ISO-8859-9 as
-    // windows-1254, and reads UTF-16 without a byte order mark as little-endian.
+    // windows-1254, knows few IBM and Mac code pages, and reads UTF-16 without a byte order mark as little-endian.
     const label = match[1].toLowerCase();
     if (UTF16_BE.has(label)) return new TextDecoder("utf-16be").decode(data);
     if (UTF16_LE.has(label)) return new TextDecoder("utf-16le").decode(data);
-    if (LATIN1.has(label)) return singleBytes(data, (b) => b);
-    if (ASCII.has(label)) return singleBytes(data, (b) => (b < 0x80 ? b : 0xfffd));
-    if (WINDOWS_1252.has(label)) return singleBytes(data, (b) => (b >= 0x80 && b < 0xa0 ? WINDOWS_1252_HIGH[b - 0x80] : b));
-    // the other common single-byte charsets (ISO-8859-x, windows-125x, KOI8, IBM code pages) from Java's tables
-    const high = singleByteTable(label);
-    if (high) return singleBytes(data, (b) => (b < 0x80 ? b : high.charCodeAt(b - 0x80)));
+    // the single-byte charsets (ISO-8859-x, windows-125x, KOI8, IBM and Mac code pages ...) from Java's tables
+    const single = decodeSingleByte(label, data);
+    if (single !== undefined) return single;
     try {
       return new TextDecoder(match[1]).decode(data);
     } catch {
