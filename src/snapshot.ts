@@ -32,6 +32,19 @@ const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 // ---------------------------------------------------------------- durations
 
+const NANOS = 1_000_000_000n;
+const LONG_MIN = -(2n ** 63n);
+const LONG_MAX = 2n ** 63n - 1n;
+
+/** The value if it fits a Java long; else a RangeError (where Java's exact arithmetic throws). */
+function long(value: bigint): bigint {
+  if (value < LONG_MIN || value > LONG_MAX) throw new RangeError("beyond a Java long");
+  return value;
+}
+
+const floorDiv = (a: bigint, b: bigint) => (a >= 0n ? a / b : -((-a + b - 1n) / b));
+const floorMod = (a: bigint, b: bigint) => a - floorDiv(a, b) * b;
+
 /**
  * A day-time duration with nanosecond precision, read like Java's `Duration.parse` and written like
  * `Duration.toString` (PT2H30M, PT48H, PT1.5S), so all libraries agree on timeouts.
@@ -53,18 +66,31 @@ export class DayTimeDuration {
 
   /**
    * A day-time duration (PT5M, P1DT2H); undefined if it cannot be read that way (year-month durations such as P1M,
-   * or invalid values).
+   * invalid values, or values Java's `Duration.parse` refuses because a number or a step of its arithmetic leaves
+   * the range of a long of seconds: FORMAT.md in alps.conformance).
    */
   static parse(text: string): DayTimeDuration | undefined {
     const m = /^([-+]?)P(?:([-+]?[0-9]+)D)?(T(?:([-+]?[0-9]+)H)?(?:([-+]?[0-9]+)M)?(?:([-+]?[0-9]+)(?:[.,]([0-9]{0,9}))?S)?)?$/i.exec(text);
     if (!m || !(m[2] || m[4] || m[5] || m[6])) return undefined;
     if (m[3] !== undefined && !(m[4] || m[5] || m[6])) return undefined; // "P1DT": a T must be followed by a part
-    const big = (s: string | undefined) => BigInt(s ? s.replace(/^\+/, "") : "0");
-    const seconds = big(m[2]) * 86400n + big(m[4]) * 3600n + big(m[5]) * 60n + big(m[6]);
-    let nanos = m[7] ? BigInt((m[7] + "000000000").slice(0, 9)) : 0n;
-    if ((m[6] ?? "").startsWith("-")) nanos = -nanos;
-    const total = seconds * 1_000_000_000n + nanos;
-    return new DayTimeDuration(m[1] === "-" ? -total : total);
+    try {
+      const part = (s: string | undefined, unit: bigint) => (s ? long(long(BigInt(s.replace(/^\+/, ""))) * unit) : 0n);
+      let seconds = long(part(m[2], 86400n) + long(part(m[4], 3600n) + long(part(m[5], 60n) + part(m[6], 1n))));
+      let nanos = m[7] ? BigInt((m[7] + "000000000").slice(0, 9)) : 0n;
+      if ((m[6] ?? "").startsWith("-")) nanos = -nanos;
+      [seconds, nanos] = [long(seconds + floorDiv(nanos, NANOS)), floorMod(nanos, NANOS)]; // ofSeconds
+      if (m[1] === "-") {
+        // negated(): exact; the whole seconds, truncated, must fit a long; then ofSeconds
+        const total = -(seconds * NANOS + nanos);
+        const whole = long(total / NANOS); // bigint division truncates
+        const rest = total - whole * NANOS;
+        [seconds, nanos] = [long(whole + floorDiv(rest, NANOS)), floorMod(rest, NANOS)];
+      }
+      return new DayTimeDuration(seconds * NANOS + nanos);
+    } catch (e) {
+      if (e instanceof RangeError) return undefined;
+      throw e;
+    }
   }
 
   toString(): string {

@@ -16,9 +16,6 @@ const TIMEZONE = "(Z|[+-](0[0-9]|1[0-3]):[0-5][0-9]|[+-]14:00)?";
 const DATE = "-?([1-9][0-9]{3,}|0[0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])";
 const TIME = "(([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?|24:00:00(\\.0+)?)";
 const PATTERNS: Record<string, RegExp> = {
-  [XSD + "duration"]: /^-?P(?=\d|T\d)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$/,
-  [XSD + "dayTimeDuration"]: /^-?P(?=\d|T\d)(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?$/,
-  [XSD + "yearMonthDuration"]: /^-?P(?=\d)(\d+Y)?(\d+M)?$/,
   [XSD + "decimal"]: DECIMAL,
   [XSD + "double"]: FLOAT,
   [XSD + "float"]: FLOAT,
@@ -28,6 +25,20 @@ const PATTERNS: Record<string, RegExp> = {
   [XSD + "time"]: new RegExp(`^${TIME}${TIMEZONE}$`),
   [XSD + "gYear"]: new RegExp(`^-?([1-9][0-9]{3,}|0[0-9]{3})${TIMEZONE}$`),
 };
+/**
+ * The XSD duration types: their XML Schema form, ASCII digits, and at most 2,147,483,647 years, months, days, hours
+ * and minutes each (Jena's limit; seconds have none); spaces, tabs, line feeds and carriage returns at either end
+ * (FORMAT.md in alps.conformance). The groups are the numbers that have the limit.
+ */
+const DURATIONS: Record<string, RegExp> = {
+  [XSD + "duration"]:
+    /^[ \t\n\r]*-?P(?=[0-9]|T[0-9])(?:([0-9]+)Y)?(?:([0-9]+)M)?(?:([0-9]+)D)?(?:T(?=[0-9])(?:([0-9]+)H)?(?:([0-9]+)M)?(?:[0-9]+(?:\.[0-9]+)?S)?)?[ \t\n\r]*$/,
+  [XSD + "dayTimeDuration"]:
+    /^[ \t\n\r]*-?P(?=[0-9]|T[0-9])(?:([0-9]+)D)?(?:T(?=[0-9])(?:([0-9]+)H)?(?:([0-9]+)M)?(?:[0-9]+(?:\.[0-9]+)?S)?)?[ \t\n\r]*$/,
+  [XSD + "yearMonthDuration"]: /^[ \t\n\r]*-?P(?=[0-9])(?:([0-9]+)Y)?(?:([0-9]+)M)?[ \t\n\r]*$/,
+};
+const INT_MAX = 2147483647n;
+
 /** Integer types with their inclusive bounds (undefined: unbounded). */
 const INTEGER_TYPES: Record<string, [bigint | undefined, bigint | undefined]> = {
   [XSD + "integer"]: [undefined, undefined],
@@ -56,8 +67,13 @@ export function isValid(literal: Literal): boolean {
     const n = BigInt(value);
     return (bounds[0] === undefined || n >= bounds[0]) && (bounds[1] === undefined || n <= bounds[1]);
   }
+  const duration = DURATIONS[datatype];
+  if (duration) {
+    const m = duration.exec(value);
+    return m !== null && m.slice(1).every((g) => g === undefined || BigInt(g) <= INT_MAX);
+  }
   const pattern = PATTERNS[datatype];
-  return pattern ? pattern.test(datatype.endsWith("uration") ? value.trim() : value) : true;
+  return pattern ? pattern.test(value) : true;
 }
 
 /** One issue per distinct (value, datatype), ordered by line. */
