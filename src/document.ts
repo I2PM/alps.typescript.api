@@ -114,8 +114,10 @@ export class PassDocument {
     } catch (e) {
       throw new UnreadableDocumentError(`Not a readable ${format} document: ${name}: ${(e as Error).message}`, { cause: e });
     }
-    const raw = new Store(quads.map((q) => quad(q.subject, q.predicate, q.object)));
-    issues.push(...checkLiterals(raw.getQuads(null, null, null, null), source));
+    // as Java: only the default graph (JSON-LD may have named graphs)
+    const raw = new Store(quads.filter((q) => q.graph.termType === "DefaultGraph").map((q) => quad(q.subject, q.predicate, q.object)));
+    // lines of invalid literals are searched in the text as written: repaired JSON-LD is written anew
+    issues.push(...checkLiterals(raw.getQuads(null, null, null, null), format === RdfFormat.JSON_LD ? text : source));
     for (const issue of issues) options.onIssue?.(issue);
     if (issues.length) log.warn(`Loaded ${name || "a document"} with ${issues.length} issue(s); first: ${issues[0].message}`);
     const declared = raw.getSubjects(namedNode(RDF_TYPE), namedNode(OWL + "Ontology"), null)
