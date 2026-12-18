@@ -13,6 +13,9 @@ counterpart of [alps.java.api](https://github.com/I2PM/alps.java.api) and
 > when editing. Within version 1, everything except `sisi` keeps its compatibility: minor versions only add. SiSi is
 > experimental, like its Java port, and may still change. See [CHANGELOG.md](CHANGELOG.md).
 
+**New to the library?** [Getting started](https://github.com/I2PM/alps.typescript.api/blob/main/docs/GETTING_STARTED.md) builds, saves, loads, checks and walks through a
+small process model in about 15 minutes.
+
 ## Installing
 
 ```sh
@@ -23,6 +26,8 @@ or, from a clone, `npm install` (which builds `dist/`) and `npm pack`. Node.js 2
 through a bundler; the dependencies are N3.js, jsonld, jsonld-streaming-parser and rdfxml-streaming-parser.
 
 ## Quick start
+
+A longer introduction, step by step, is [Getting started](https://github.com/I2PM/alps.typescript.api/blob/main/docs/GETTING_STARTED.md).
 
 ```ts
 import { loadDocument, saveDocument, sisi, Check, StateKind, ValidationOptions } from "alps-typescript-api/node";
@@ -117,7 +122,7 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
 [alps.conformance](https://github.com/I2PM/alps.conformance) (found next to this project or through
 `ALPS_CONFORMANCE`): how every model reads, its load issues, its validation findings, its snapshot, its SiSi
 reports, and the statements every editing scenario saves. `npm run browser-test` bundles a page that runs the same comparison in a browser (open
-http://localhost:8123/); on 2026-12-16, all 546 checks on the suite's 42 models passed in Chromium, including
+http://localhost:8123/); on 2026-12-18, all 546 checks on the suite's 42 models passed in Chromium, including
 saving in all four formats (RDF/XML refuses a property IRI that does not end in an XML name, as Jena does; tags that
 are not BCP 47 do not survive Turtle and JSON-LD, with Jena neither). `test/realModels.test.ts` does the same for folders of real models (see the comment in the
 file); on 2026-12-16 all 30 real models read, validate, snapshot and simulate the same as in Java.

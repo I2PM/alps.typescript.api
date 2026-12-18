@@ -115,15 +115,18 @@ export class PassElement {
     this._setString(SP.hasModelComponentID, value);
   }
 
-  /** All labels (hasModelComponentLabel) by language tag ('' for none), the tags in Jena's case (see jenaLangTag). */
+  /**
+   * All labels (hasModelComponentLabel) by language tag ('' for none), the tags in Jena's case (see jenaLangTag),
+   * in the order of the tags (as in Java); with several labels in one language, the smallest text.
+   */
   get labels(): Map<string, string> {
-    const result = new Map<string, string>();
-    const literals = this._literalsOf(SP.hasModelComponentLabel).sort((a, b) => cmp(a.value, b.value));
-    for (const l of literals) {
+    const byLanguage = new Map<string, string>();
+    for (const l of this._literalsOf(SP.hasModelComponentLabel)) {
       const language = jenaLangTag(l.language);
-      if (!result.has(language)) result.set(language, l.value);
+      const known = byLanguage.get(language);
+      if (known === undefined || cmp(l.value, known) < 0) byLanguage.set(language, l.value);
     }
-    return result;
+    return new Map([...byLanguage].sort(([a], [b]) => cmp(a, b)));
   }
 
   /** The label to show: English if present, else untagged, else any. */

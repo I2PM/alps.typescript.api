@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fix: `labels` was ordered by label text; it is ordered by language tag, as in Java and the other PASS libraries
+  (snapshots too). Which label `label` returns does not change.
+- New: [Getting started](docs/GETTING_STARTED.md), a tutorial whose program and output a test keeps up to date.
+
 ## 1.1.1 (2026-12-16)
 
 The first release: the TypeScript counterpart of alps.java.api 1.1.1, built on N3.js, for Node.js and browsers. Its

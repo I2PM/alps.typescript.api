@@ -173,6 +173,15 @@ describe("validation details as Java", () => {
     expect([...(doc.elementById("S") as Subject).labels.keys()].sort()).toEqual(["de-AT", "zh-Hant-TW"]);
   });
 
+  it("orders labels by language tag, keeping the smallest text per tag", async () => {
+    const doc = await PassDocument.parse(`${TTL}
+<http://example.org/m#S> <${StandardPass.hasModelComponentLabel}> "Customer"@en , "Kunde"@de , "Abnehmer"@de ,
+    "client"@fr , "Zeta" .`, { format: RdfFormat.TURTLE });
+    const expected = [["", "Zeta"], ["de", "Abnehmer"], ["en", "Customer"], ["fr", "client"]];
+    expect([...(doc.elementById("S") as Subject).labels]).toEqual(expected);
+    expect([...doc.processModels[0].snapshot().subject("S")!.labels]).toEqual(expected);
+  });
+
   it("decodes single-byte charsets as Java does", async () => {
     const { decode } = await import("../src/iriRepair.js");
     const bytes = (encoding: string, ...high: number[]) =>

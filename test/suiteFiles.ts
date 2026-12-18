@@ -11,7 +11,7 @@ export function documentFiles(doc: PassDocument): Map<string, string> {
     ["snapshot.txt", text(doc.processModels.flatMap(snapshot))],
     ["validation.txt", text(doc.validate().issues.map((i) => `${i.severity} ${i.rule} ${i.elementIri} | ${oneLine(i.message)}`))],
   ]);
-  const models = [...doc.processModels].sort((a, b) => (a.iri < b.iri ? -1 : a.iri > b.iri ? 1 : 0));
+  const models = doc.processModels;      // in the library's order (by IRI), which the suite checks
   for (const m of models) {
     const folder = models.length === 1 ? "sisi" : "sisi-" + local(m.id || m.iri).replace(/[^A-Za-z0-9_-]/g, "_");
     const result = sisi.runSisi(m);
@@ -108,7 +108,7 @@ function iri(e: { iri: string } | undefined): string {
 }
 
 function iris(list: readonly { iri: string }[]): string {
-  return "[" + list.map((e) => e.iri).sort().join(",") + "]";
+  return "[" + list.map((e) => e.iri).join(",") + "]";      // in the library's order, which the suite checks
 }
 
 function num(n: number | undefined): string {
