@@ -5,6 +5,11 @@
 - Fix: `labels` was ordered by label text; it is ordered by language tag, as in Java and the other PASS libraries
   (snapshots too). Which label `label` returns does not change.
 - New: [Getting started](docs/GETTING_STARTED.md), a tutorial whose program and output a test keeps up to date.
+- New: `doc.elementById(id, Subject)` finds an element of a given kind by its ID, typed, without `as Subject`.
+- New layers and behaviors get a priority number, as the PASS tools write it: layers 1, 2, ... in the order they are
+  created in a process model (the highest existing number + 1), behaviors 1. Validation no longer reports
+  `layer-priority` and `behavior-priority` for models built with the library. New: `priority` can be set on behaviors
+  and transitions.
 
 ## 1.1.1 (2026-12-16)
 

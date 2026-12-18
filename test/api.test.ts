@@ -17,6 +17,8 @@ import {
   State,
   StateKind,
   Subject,
+  SubjectBehavior,
+  Transition,
   UnreadableDocumentError,
   setLogger,
   sisi,
@@ -75,6 +77,50 @@ describe("PassDocument", () => {
       expect(again.rawGraph.size, format).toBe(doc.rawGraph.size);
       expect((again.elementById("A") as State).outgoingTransitions.length, format).toBe(1);
     }
+  });
+
+  it("gives new layers and behaviors priorities", () => {
+    // As the PASS tools write it: layers numbered in creation order, behaviors 1
+    const doc = PassDocument.create("http://example.org/new");
+    const model = doc.createProcessModel("Model");
+    const layer = model.createLayer("Base", LayerKind.BASE);
+    expect(layer.priority).toBe(1);
+    expect(model.createLayer("Extension", LayerKind.EXTENSION).priority).toBe(2);
+    layer.priority = 7;
+    expect(model.createLayer("Third").priority).toBe(8);
+    const sbd = layer.createSubject("Customer").createBaseBehavior("SBD_Customer");
+    expect(sbd.priority).toBe(1);
+    sbd.priority = 3;
+    expect(sbd.priority).toBe(3);
+    const a = sbd.createState("A", StateKind.DO);
+    const b = sbd.createState("B", StateKind.DO);
+    b.isEndState = true;
+    const t = sbd.createTransition("AB", a, b);
+    expect(t.priority).toBeUndefined();
+    t.priority = 2;
+    expect(t.priority).toBe(2);
+    t.priority = 5;
+    expect(t.priority).toBe(5);
+    expect(doc.validate().ofRule("behavior-priority")).toHaveLength(0);
+    expect(doc.validate().ofRule("layer-priority")).toHaveLength(0);
+  });
+
+  it("finds elements of a kind by ID", () => {
+    const doc = PassDocument.create("http://example.org/new");
+    const layer = doc.createProcessModel("Model").createLayer("Base");
+    const customer = layer.createSubject("Customer");
+    const sbd = customer.createBaseBehavior("SBD_Customer");
+    const found: Subject | undefined = doc.elementById("Customer", Subject);
+    expect(found?.iri).toBe(customer.iri);
+    expect(doc.elementById("SBD_Customer", SubjectBehavior)?.iri).toBe(sbd.iri);
+    expect(doc.elementById("Customer", State), "not of that kind").toBeUndefined();
+    expect(doc.elementById("Nobody", Subject)).toBeUndefined();
+    // Several elements with one ID: of those of the kind, the one with the smallest IRI
+    const dup = sbd.createState("Dup", StateKind.DO);
+    dup.id = "Customer";
+    expect(doc.elementById("Customer", Subject)?.iri).toBe(customer.iri);
+    expect(doc.elementById("Customer", State)?.iri).toBe(dup.iri);
+    expect(doc.elementById("Customer", Transition)).toBeUndefined();
   });
 });
 

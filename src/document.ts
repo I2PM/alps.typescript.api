@@ -178,11 +178,24 @@ export class PassDocument {
   }
 
   /** The element whose hasModelComponentID equals the id; with several, the one with the smallest IRI. */
-  elementById(id: string): PassElement | undefined {
+  elementById(id: string): PassElement | undefined;
+  /**
+   * The element of the given kind whose hasModelComponentID equals the id, for example
+   * `elementById("Customer", Subject)`; if several have it, the one with the smallest IRI. Undefined if no element of
+   * that kind has the ID.
+   */
+  elementById<E extends PassElement>(id: string, kind: Constructor<E>): E | undefined;
+  elementById<E extends PassElement>(id: string, kind: Constructor<E> = PassElement as unknown as Constructor<E>): E | undefined {
+    // With several matches (IDs are only unique by convention) the one with the smallest IRI, so the result does not
+    // depend on the order of the statements.
     const found = this.raw.getQuads(null, namedNode(ID), null, null)
       .filter((q) => q.subject.termType === "NamedNode" && q.object.termType === "Literal" && q.object.value === id)
       .map((q) => q.subject.value).sort(cmp);
-    return found.length ? this._view(found[0]) : undefined;
+    for (const iri of found) {
+      const view = this._view(iri);
+      if (view instanceof kind) return view;
+    }
+    return undefined;
   }
 
   /** The label of any resource, e.g. a class the model defines (rdfs:label, else hasModelComponentLabel). */

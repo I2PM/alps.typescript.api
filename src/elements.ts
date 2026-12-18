@@ -456,9 +456,13 @@ export class ProcessModel extends InteractionContainer {
 
   /** Adds a new layer to this model. */
   createLayer(id: string, kind: LayerKind = LayerKind.STANDARD): ModelLayer {
+    // The PASS tools number the layers of a model 1, 2, ... in the order they are created.
+    const priority = Math.max(0, ...this.layers.map((l) => l.priority ?? 0)) + 1;
     const layer = this.document._createElement(id, classOf(KIND_CLASSES.layer, kind));
     this._link(SP.contains, layer);
-    return this.document._view(layer.iri) as ModelLayer;
+    const view = this.document._view(layer.iri) as ModelLayer;
+    view.priority = priority;
+    return view;
   }
 
   /** @internal Everything inside the model goes with it, even elements another container shares. */
@@ -477,10 +481,15 @@ export class ModelLayer extends InteractionContainer {
     return this._enclosing(ProcessModel);
   }
 
+  /**
+   * The layer's hasPriorityNumber. A new layer gets the next number in its process model (1 for the first), as the
+   * PASS tools write it.
+   */
   get priority(): number | undefined {
     return this._integer(SP.hasPriorityNumber);
   }
 
+  /** Sets hasPriorityNumber (a positive number), replacing the previous one. */
   set priority(value: number | undefined) {
     this._setInteger(SP.hasPriorityNumber, value, XSD + "positiveInteger");
   }
@@ -562,7 +571,9 @@ export class Subject extends PassElement {
     if (kind === BehaviorKind.BASE) this._link(SP.containsBaseBehavior, behavior);
     // PASS tools also list behaviors in the layers and models that hold the subject
     for (const container of containers) container._link(SP.contains, behavior);
-    return this.document._view(behavior.iri) as SubjectBehavior;
+    const view = this.document._view(behavior.iri) as SubjectBehavior;
+    view.priority = 1;   // as the PASS tools write it
+    return view;
   }
 
   get incomingMessageExchanges(): MessageExchange[] {
@@ -616,8 +627,14 @@ export class SubjectBehavior extends PassElement {
       this._subjectsWith(SP.containsBaseBehavior, Subject))[0];
   }
 
+  /** hasPriorityNumber. New behaviors get 1, as the PASS tools write it. */
   get priority(): number | undefined {
     return this._integer(SP.hasPriorityNumber);
+  }
+
+  /** Sets hasPriorityNumber (a positive number), replacing the previous one. */
+  set priority(value: number | undefined) {
+    this._setInteger(SP.hasPriorityNumber, value, XSD + "positiveInteger");
   }
 
   get states(): State[] {
@@ -822,8 +839,14 @@ export class Transition extends PassElement {
     return this._enclosing(SubjectBehavior);
   }
 
+  /** hasPriorityNumber. */
   get priority(): number | undefined {
     return this._integer(SP.hasPriorityNumber);
+  }
+
+  /** Sets hasPriorityNumber (a positive number), replacing the previous one. */
+  set priority(value: number | undefined) {
+    this._setInteger(SP.hasPriorityNumber, value, XSD + "positiveInteger");
   }
 
   get source(): State | undefined {

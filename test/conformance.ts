@@ -6,21 +6,21 @@ import { join } from "node:path";
 import {
   BehaviorKind,
   LayerKind,
+  ModelLayer,
   PassDocument,
   PassElement,
   StateKind,
+  SubjectBehavior,
   SubjectKind,
+  Transition,
   TransitionKind,
   UnreadableDocumentError,
   type InteractionContainer,
   type MessageExchange,
   type MessageSpecification,
-  type ModelLayer,
   type ProcessModel,
   type State,
   type Subject,
-  type SubjectBehavior,
-  type Transition,
 } from "../src/index.js";
 import { loadDocument } from "../src/node.js";
 import { documentFiles, reading, UNREADABLE } from "./suiteFiles.js";
@@ -77,7 +77,14 @@ export async function runScenario(suite: string, scenarioFile: string): Promise<
       case "create_transition":
         el<SubjectBehavior>("behavior").createTransition(s("id"), el<State>("source"), el<State>("target"), step.kind as TransitionKind | undefined);
         break;
-      case "set_priority": el<ModelLayer>("element").priority = step.value as number; break;
+      case "set_priority": {
+        // a layer, a behavior or a transition
+        const element = el("element");
+        if (element instanceof ModelLayer || element instanceof SubjectBehavior || element instanceof Transition) {
+          element.priority = step.value as number;
+        } else throw new Error(`set_priority: ${element} has no priority`);
+        break;
+      }
       case "set_start_subject": el<Subject>("element").isStartSubject = step.value as boolean; break;
       case "set_maximum_instances": el<Subject>("element").maximumInstances = step.value as number; break;
       case "set_extended_subject": el<Subject>("element").extendedSubject = el<Subject>("target"); break;

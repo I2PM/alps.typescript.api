@@ -33,7 +33,7 @@ program starts with:
 ```ts
 import { join } from "node:path";
 import {
-  loadDocument, saveDocument, PassDocument, State, StateKind, Subject, SubjectBehavior, Transition,
+  loadDocument, saveDocument, PassDocument, StateKind, Subject, SubjectBehavior, Transition,
 } from "alps-typescript-api/node";
 ```
 
@@ -74,7 +74,6 @@ subjects and the two kinds of message:
 const doc = PassDocument.create("http://example.org/order");
 const model = doc.createProcessModel("OrderProcess");
 const layer = model.createLayer("BaseLayer");
-layer.priority = 1;
 
 const customer = layer.createSubject("Customer");
 customer.setLabel("Customer", "en");
@@ -91,7 +90,7 @@ delivery.setLabel("Delivery", "en");
 
 The base IRI (`http://example.org/order`) names the model on the web; each element gets an IRI made of it and the ID.
 Labels are the names that people see, in as many languages as you like. The start subject is the one that begins
-the process. Simple values such as the priority or the start subject are properties: you read and set them directly.
+the process. Simple values such as the start subject are properties: you read and set them directly.
 
 Then the behaviors. The customer sends the order, waits for the delivery and is done; the shop waits for an order,
 sends the delivery and is done:
@@ -182,12 +181,12 @@ start at the initial state and follow the transitions, as in step 9.
 
 ## 6. Find elements
 
-Every element can be found by its ID. `elementById` returns a `PassElement`, and `as Subject` tells TypeScript
-which kind you expect:
+Every element can be found by its ID. Give the kind you expect, and you get an element of that type, or `undefined`
+if there is none of that kind (the `!` says that you know it is there):
 
 <!-- snippet: find -->
 ```ts
-const found = loaded.elementById("Customer") as Subject;
+const found = loaded.elementById("Customer", Subject)!;
 for (const [language, text] of found.labels) console.log(`${language}: ${text}`);
 for (const exchange of loaded.processModels[0].messageExchanges) {
   console.log(`${exchange.messageType?.label ?? "?"} from ${exchange.sender?.label ?? "?"}`
@@ -202,9 +201,7 @@ Delivery from Shop to Customer
 Order from Customer to Shop
 ```
 
-The cast is not checked. The element is of the right class, so if you are not sure what an ID names, check it with
-`instanceof Subject` first. The two message exchanges were created by `setMessage` in step 3.
-`loaded.elements(Subject)` lists all elements of one kind.
+The two message exchanges were created by `setMessage` in step 3. `loaded.elements(Subject)` lists all elements of one kind.
 
 ## 7. Check the model for mistakes
 
@@ -213,7 +210,7 @@ validate the model:
 
 <!-- snippet: validate -->
 ```ts
-const shopSbd = loaded.elementById("SBD_Shop") as SubjectBehavior;
+const shopSbd = loaded.elementById("SBD_Shop", SubjectBehavior)!;
 const checkStock = shopSbd.createState("CheckStock", StateKind.DO);   // not connected yet
 let report = loaded.validate();
 console.log(`conforms: ${report.conforms}`);
@@ -226,8 +223,6 @@ for (const issue of report.issues) {
 conforms: true
 WARNING state-dead-end: State 'CheckStock': has no outgoing transition and is not an end state
 WARNING state-unreachable: State 'CheckStock': cannot be reached from the initial state of its behavior
-INFO behavior-priority: SubjectBehavior 'SBD_Customer': A behavior should have exactly one priority number
-INFO behavior-priority: SubjectBehavior 'SBD_Shop': A behavior should have exactly one priority number
 ```
 
 Each finding has a severity, a rule name and a message:
@@ -235,8 +230,7 @@ Each finding has a severity, a rule name and a message:
 - `ERROR`: the model breaks a rule of PASS, for example a state that is both a send state and an end state. A model
   *conforms* if it has no errors.
 - `WARNING`: probably a mistake, or something unfinished, like the new state here.
-- `INFO`: unusual, but it may be intended. Here: the behaviors have no priority number, which only matters for models
-  with several behaviors per subject.
+- `INFO`: unusual, but it may be intended.
 
 Validation only reads the model; it never changes it. With `ValidationOptions` you choose checks, switch rules off,
 and validate automatically on loading or saving; the [README](../README.md#quick-start) shows an example.
@@ -248,8 +242,8 @@ sending the delivery. Then validate again and save:
 
 <!-- snippet: fix -->
 ```ts
-const orderReceived = loaded.elementById("OrderReceived") as Transition;
-const sendDeliveryState = orderReceived.target as State;
+const orderReceived = loaded.elementById("OrderReceived", Transition)!;
+const sendDeliveryState = orderReceived.target!;
 orderReceived.target = checkStock;
 shopSbd.createTransition("StockChecked", checkStock, sendDeliveryState);
 report = loaded.validate();
@@ -258,10 +252,10 @@ await saveDocument(loaded, join(folder, "order-process.owl"));
 ```
 
 ```text
-conforms: true, issues: 2
+conforms: true, issues: 0
 ```
 
-The two warnings are gone; the two `INFO` findings remain. Changes keep the model consistent: setting `target`
+The warnings are gone. Changes keep the model consistent: setting `target`
 replaces the old target in every form the file states it, and `element.delete()` removes an element with everything
 that only exists for it (a deleted state takes its transitions along, a deleted subject its behaviors and message
 exchanges).
@@ -327,9 +321,7 @@ Order from Customer to Shop
 conforms: true
 WARNING state-dead-end: State 'CheckStock': has no outgoing transition and is not an end state
 WARNING state-unreachable: State 'CheckStock': cannot be reached from the initial state of its behavior
-INFO behavior-priority: SubjectBehavior 'SBD_Customer': A behavior should have exactly one priority number
-INFO behavior-priority: SubjectBehavior 'SBD_Shop': A behavior should have exactly one priority number
-conforms: true, issues: 2
+conforms: true, issues: 0
 Order is received by Shop in AwaitOrder
 Customer: SendOrder -> AwaitDelivery -> Enjoy
 Delivery is received by Customer in AwaitDelivery

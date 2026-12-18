@@ -5,7 +5,7 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  loadDocument, saveDocument, PassDocument, State, StateKind, Subject, SubjectBehavior, Transition,
+  loadDocument, saveDocument, PassDocument, StateKind, Subject, SubjectBehavior, Transition,
 } from "alps-typescript-api/node";
 
 export async function main(folder: string): Promise<void> {
@@ -13,7 +13,6 @@ export async function main(folder: string): Promise<void> {
   const doc = PassDocument.create("http://example.org/order");
   const model = doc.createProcessModel("OrderProcess");
   const layer = model.createLayer("BaseLayer");
-  layer.priority = 1;
 
   const customer = layer.createSubject("Customer");
   customer.setLabel("Customer", "en");
@@ -73,7 +72,7 @@ export async function main(folder: string): Promise<void> {
   // [/read]
 
   // [find]
-  const found = loaded.elementById("Customer") as Subject;
+  const found = loaded.elementById("Customer", Subject)!;
   for (const [language, text] of found.labels) console.log(`${language}: ${text}`);
   for (const exchange of loaded.processModels[0].messageExchanges) {
     console.log(`${exchange.messageType?.label ?? "?"} from ${exchange.sender?.label ?? "?"}`
@@ -82,7 +81,7 @@ export async function main(folder: string): Promise<void> {
   // [/find]
 
   // [validate]
-  const shopSbd = loaded.elementById("SBD_Shop") as SubjectBehavior;
+  const shopSbd = loaded.elementById("SBD_Shop", SubjectBehavior)!;
   const checkStock = shopSbd.createState("CheckStock", StateKind.DO);   // not connected yet
   let report = loaded.validate();
   console.log(`conforms: ${report.conforms}`);
@@ -92,8 +91,8 @@ export async function main(folder: string): Promise<void> {
   // [/validate]
 
   // [fix]
-  const orderReceived = loaded.elementById("OrderReceived") as Transition;
-  const sendDeliveryState = orderReceived.target as State;
+  const orderReceived = loaded.elementById("OrderReceived", Transition)!;
+  const sendDeliveryState = orderReceived.target!;
   orderReceived.target = checkStock;
   shopSbd.createTransition("StockChecked", checkStock, sendDeliveryState);
   report = loaded.validate();
