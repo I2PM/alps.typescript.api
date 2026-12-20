@@ -1,6 +1,6 @@
 // The conformance suite (alps.conformance): every model reads as the reference says, and every editing scenario
 // writes exactly the expected statements. The suite is found through ALPS_CONFORMANCE, else next to this project.
-// Every file the suite has for a model is compared (FORMAT.md in alps.conformance).
+// Every file the suite has for a model is compared (FORMAT.md in alps.conformance); canonical.ttl byte for byte.
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -27,6 +27,9 @@ describe.skipIf(!SUITE)("conformance suite", () => {
       const expected = readFileSync(join(suite, "expected", model, name), "utf8");
       expect(text, `${model}: ${name}`).toBe(expected);
     }
+    // a refused document has no canonical form
+    expect(actual.has("canonical.ttl"), `${model}: canonical.ttl`)
+      .toBe(existsSync(join(suite, "expected", model, "canonical.ttl")));
   });
 
   it.each(scenarios)("scenario %s", async (scenario) => {
@@ -37,6 +40,9 @@ describe.skipIf(!SUITE)("conformance suite", () => {
       expect([...actual].filter((s) => !expected.has(s)), `${scenario}.${suffix}: not expected`).toEqual([]);
       expect([...expected].filter((s) => !actual.has(s)), `${scenario}.${suffix}: missing`).toEqual([]);
     }
+    // byte for byte
+    expect(await doc.serialize(RdfFormat.CANONICAL_TURTLE), `${scenario}.canonical.ttl`)
+      .toBe(readFileSync(join(suite, "expected", "scenarios", `${scenario}.canonical.ttl`), "utf8"));
   });
 });
 

@@ -44,7 +44,7 @@ async function check(model: Model): Promise<Outcome[]> {
   let doc: PassDocument | undefined;
   try {
     doc = await PassDocument.parse(data, { name, baseIri: model.baseIri });
-    files = documentFiles(doc);
+    files = await documentFiles(doc);
   } catch (e) {
     if (!(e instanceof UnreadableDocumentError)) throw e;
     files = new Map(UNREADABLE);
@@ -65,8 +65,11 @@ async function check(model: Model): Promise<Outcome[]> {
       try {
         text = await doc.serialize(format, Links.AS_STATED);
       } catch (e) {
-        // a property IRI that does not end in an XML name cannot be written in RDF/XML (Jena refuses it as well)
-        const refused = format === RdfFormat.RDF_XML && String((e as Error)?.message).includes("cannot be written in RDF/XML");
+        // RDF/XML refuses a property IRI that does not end in an XML name and characters XML does not allow
+        // (canonical-edge-cases.ttl); the canonical form refuses blank nodes that do not form trees
+        // (canonical-refused.ttl) and language tags Turtle cannot write (language-tags.owl); all as Java does
+        const refused = format === RdfFormat.RDF_XML && String((e as Error)?.message).includes("cannot be written in RDF/XML")
+          || format === RdfFormat.CANONICAL_TURTLE && String((e as Error)?.message).startsWith("Cannot write canonical Turtle");
         outcomes.push({ model: model.path, file: `save ${format}`, ok: refused,
           detail: refused ? "refused, as by Java" : String((e as Error)?.stack ?? e) });
         continue;

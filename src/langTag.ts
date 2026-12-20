@@ -5,10 +5,12 @@
  * uppercase, four titlecase, others lowercase, all lowercase after a one-letter subtag); a tag neither can read is
  * kept as it is.
  *
- * The JavaScript RDF parsers lowercase every language tag, so this gives the case from the lowercase tag. That is
- * the same as Jena's except for tags that neither rule reads (such as `EN_US`), which Jena keeps in their original
- * case.
+ * The JavaScript RDF parsers and N3.js lowercase every language tag; the library gives its parsers a data factory that
+ * keeps the tag as written (`keepCaseFactory`) and keeps it in the literal's id, where `languageOf` reads it. So a tag
+ * that neither rule reads (such as `EN_US`) keeps its original case, as in Jena.
  */
+
+import { DataFactory, Literal } from "n3";
 
 class LangTagError extends Error {}
 
@@ -228,4 +230,62 @@ export function jenaLangTag(tag: string): string {
     cache.set(tag, formatted);
   }
   return formatted;
+}
+
+/** Well-formed BCP 47, as Titanium (the JSON-LD processor Jena uses) checks it: LanguageTag.isWellFormed. */
+const WELL_FORMED = new RegExp("^(?:(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}|[a-z]{4}|[a-z]{5,8})"
+  + "(?:-[a-z]{4})?"
+  + "(?:-(?:[a-z]{2}|[0-9]{3}))?"
+  + "(?:-(?:[a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*"
+  + "(?:-[0-9a-wyz](?:-[a-z0-9]{2,8})+)*"
+  + "(?:-x(?:-[a-z0-9]{1,8})+)?"
+  + "|x(?:-[a-z0-9]{1,8})+)$", "i");
+
+/**
+ * Whether Jena's JSON-LD reader keeps a value with this language tag: its JSON-LD processor (Titanium) drops values
+ * whose tag is not well-formed BCP 47, such as `x`, `i-klingon` or `toolongprimarysubtag`.
+ */
+export function jsonLdKeeps(tag: string): boolean {
+  return WELL_FORMED.test(tag);
+}
+
+type LiteralConstructor = new (id: string) => Literal;
+
+/** A language-tagged literal whose tag keeps its case (N3.js's DataFactory lowercases it). */
+export function langLiteral(value: string, tag: string, direction = ""): Literal {
+  return new (Literal as unknown as LiteralConstructor)(`"${value}"@${tag}${direction ? `--${direction.toLowerCase()}` : ""}`);
+}
+
+/**
+ * N3.js's DataFactory, except that language tags keep their case, for the parsers: the tag as written, which
+ * `languageOf` gives in Jena's case.
+ */
+export const keepCaseFactory: typeof DataFactory = {
+  ...DataFactory,
+  literal(value: string | number, languageOrDatatype?: string | { language: string; direction?: string } | { termType: string; value: string } | null) {
+    if (typeof languageOrDatatype === "string" && languageOrDatatype) return langLiteral(String(value), languageOrDatatype);
+    if (languageOrDatatype && typeof languageOrDatatype === "object" && !("termType" in languageOrDatatype)) {
+      if (languageOrDatatype.language) {
+        return langLiteral(String(value), languageOrDatatype.language, languageOrDatatype.direction ?? "");
+      }
+      return DataFactory.literal(value);
+    }
+    return DataFactory.literal(value, (languageOrDatatype || undefined) as never);
+  },
+} as typeof DataFactory;
+
+/** The language tag of a literal as written (N3.js's `language` is lowercase), without a base direction. */
+export function writtenLanguage(literal: { language: string; id?: string }): string {
+  const id = literal.id;
+  if (!literal.language || id === undefined) return literal.language;
+  const at = id.lastIndexOf('"') + 1;
+  if (id[at] !== "@") return literal.language;
+  const tag = id.slice(at + 1);
+  const direction = tag.indexOf("--");
+  return direction < 0 ? tag : tag.slice(0, direction);
+}
+
+/** The language tag of a literal in Jena's case ('' for none). */
+export function languageOf(literal: { language: string; id?: string }): string {
+  return jenaLangTag(writtenLanguage(literal));
 }

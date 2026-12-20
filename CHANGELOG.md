@@ -6,6 +6,23 @@
   (snapshots too). Which label `label` returns does not change.
 - New: [Getting started](docs/GETTING_STARTED.md), a tutorial whose program and output a test keeps up to date.
 - New: `doc.elementById(id, Subject)` finds an element of a given kind by its ID, typed, without `as Subject`.
+- New: `RdfFormat.CANONICAL_TURTLE`, a Turtle form that every PASS library writes byte for byte the same (one
+  statement per line, sorted, fixed prefixes, blank node names from their content), for git diffs and merges; and
+  `doc.contentHash()`, the SHA-256 of that form, synchronous and in browsers too. `saveDocument(doc, path, { format })`
+  saves to a file in it, `doc.serialize(RdfFormat.CANONICAL_TURTLE)` gives the text. Refused (an error) for blank
+  nodes that do not form trees and for language tags Turtle cannot write (such as `en_US`).
+- Saving in RDF/XML is refused, as by Jena, if an IRI or a literal contains a character XML 1.0 does not allow
+  (U+0000–U+0008, U+000B, U+000C, U+000E–U+001F, U+FFFE, U+FFFF); it was written into a file no XML parser reads.
+- New: the `alps` command line (package.json `bin`, Node.js only): `convert` between all formats including the
+  canonical one, and `hash`.
+- Fix: from JSON-LD, values whose language tag is not well-formed BCP 47 (such as `x`, `i-klingon` or
+  `toolongprimarysubtag`) are dropped, as Jena's JSON-LD processor does; they were kept.
+- Fix: language tags keep their case where Jena keeps it: a tag Jena can neither parse nor format (such as `en_US`)
+  was lowercase; the parsers now get a data factory that keeps tags as written, and every tag is put in Jena's case
+  on loading (in `rawGraph`, `labels` and every format written).
+- Fix: XML literals (`rdf:parseType="Literal"`) are read as Jena reads them: taken from the source text (comments
+  and processing instructions kept), each element declaring only the namespaces it uses, never `xmlns=""`, attributes
+  sorted, escaped as Jena escapes them. They were kept as the RDF/XML parser wrote them.
 - New layers and behaviors get a priority number, as the PASS tools write it: layers 1, 2, ... in the order they are
   created in a process model (the highest existing number + 1), behaviors 1. Validation no longer reports
   `layer-priority` and `behavior-priority` for models built with the library. New: `priority` can be set on behaviors

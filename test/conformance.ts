@@ -39,7 +39,7 @@ const PREFIXES: Record<string, string> = {
 /** The suite's files for one model file, by relative path. */
 export async function modelFiles(path: string): Promise<Map<string, string>> {
   try {
-    return documentFiles(await loadDocument(path));
+    return await documentFiles(await loadDocument(path));
   } catch (e) {
     if (e instanceof UnreadableDocumentError) return new Map(UNREADABLE);
     throw e;

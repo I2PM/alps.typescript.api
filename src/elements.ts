@@ -13,7 +13,7 @@ import { DataFactory, type Literal, type NamedNode, type Term } from "n3";
 import { Alps, StandardPass as SP } from "./generated/vocab.js";
 import type { PassDocument } from "./document.js";
 import { ProcessSnapshot } from "./snapshot.js";
-import { jenaLangTag } from "./langTag.js";
+import { jenaLangTag, langLiteral, languageOf } from "./langTag.js";
 
 const { namedNode, literal } = DataFactory;
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -122,7 +122,7 @@ export class PassElement {
   get labels(): Map<string, string> {
     const byLanguage = new Map<string, string>();
     for (const l of this._literalsOf(SP.hasModelComponentLabel)) {
-      const language = jenaLangTag(l.language);
+      const language = languageOf(l);
       const known = byLanguage.get(language);
       if (known === undefined || cmp(l.value, known) < 0) byLanguage.set(language, l.value);
     }
@@ -206,7 +206,9 @@ export class PassElement {
     for (const l of this._rawLiteralsOf(SP.hasModelComponentLabel)) {
       if (l.language.toLowerCase() === language.toLowerCase()) this.document._remove(this.node, SP.hasModelComponentLabel, l);
     }
-    if (text !== undefined) this.document._add(this.node, SP.hasModelComponentLabel, literal(text, language || undefined));
+    if (text !== undefined) {
+      this.document._add(this.node, SP.hasModelComponentLabel, language ? langLiteral(text, jenaLangTag(language)) : literal(text));
+    }
   }
 
   /** Adds a link to another element of the same document; the reverse of an inverse property is read automatically. */

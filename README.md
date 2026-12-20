@@ -112,20 +112,59 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
 - Logging: `setLogger({ debug, info, warn })` receives the library's messages (a summary of every SiSi run and model
   check validation at info, subjects, findings and validation reuse at debug). By default only warnings are shown,
   through `console.warn`.
+- Canonical Turtle (`RdfFormat.CANONICAL_TURTLE`), the same text in every PASS library, for git; the content hash
+  (`doc.contentHash()`); and an `alps` command line to convert and hash files (see below).
 - `StandardPass` and `Alps`: the IRIs of all ontology terms, named as in Java and Python.
 - What the library needs from the ontologies is generated into the package (`npm run generate`), so nothing is
   parsed at startup.
+
+## Canonical Turtle for git, content hash and command line
+
+`RdfFormat.CANONICAL_TURTLE` writes a model as Turtle in a fixed form: one statement per line, sorted, with fixed
+prefixes and names for blank nodes computed from their content. Every PASS library writes exactly the same text for
+the same model, whatever format and statement order it was loaded from. A change to a model is a change of single
+lines, so git shows readable diffs and merges rarely conflict for no reason. The form is ordinary Turtle: every tool
+reads it, and so does `loadDocument` (as `.ttl`).
+
+```ts
+import { RdfFormat, saveDocument } from "alps-typescript-api/node";
+
+await saveDocument(doc, "order.ttl", { format: RdfFormat.CANONICAL_TURTLE });
+const text = await doc.serialize(RdfFormat.CANONICAL_TURTLE);   // in a browser too
+doc.contentHash();   // SHA-256 of the canonical form: equal models have equal hashes, in every PASS library
+```
+
+`contentHash()` is synchronous and works in browsers too (the library has its own SHA-256). The rules are specified
+in alps.conformance's [FORMAT.md](https://github.com/I2PM/alps.conformance/blob/main/FORMAT.md). Blank nodes must
+form trees (each is used at most once), as in all models seen so far, and language tags must be ones Turtle can
+write (letters, then dash-separated letters and digits; not `en_US`, which RDF/XML allows); otherwise the canonical
+form and the hash are refused with an error, as in Java. Saving in RDF/XML is refused, as by Jena, if an IRI or a
+literal contains a character XML 1.0 does not allow (control characters other than tab, line feed and carriage
+return; U+FFFE, U+FFFF); the other formats write it. The package also installs a command line, `alps` (Node.js only):
+
+```sh
+npx alps convert order.owl order.ttl --format canonical
+npx alps convert order.ttl order.owl          # format from the extension
+npx alps convert order.owl - --format canonical   # to the console
+npx alps hash order.owl order.ttl             # the same hash for both
+```
+
+`convert IN OUT [--format F] [--links-as-stated]` takes F as `rdfxml`, `turtle`, `canonical`, `ntriples` or
+`jsonld`; `hash FILE...` prints each file's hash and name. The exit code is 0 on success, 1 if a file could not be
+read or written, 2 for wrong arguments.
 
 ## Same results as the other libraries
 
 `test/conformance.test.ts` checks the library against the shared conformance suite,
 [alps.conformance](https://github.com/I2PM/alps.conformance) (found next to this project or through
 `ALPS_CONFORMANCE`): how every model reads, its load issues, its validation findings, its snapshot, its SiSi
-reports, and the statements every editing scenario saves. `npm run browser-test` bundles a page that runs the same comparison in a browser (open
-http://localhost:8123/); on 2026-12-18, all 546 checks on the suite's 42 models passed in Chromium, including
-saving in all four formats (RDF/XML refuses a property IRI that does not end in an XML name, as Jena does; tags that
-are not BCP 47 do not survive Turtle and JSON-LD, with Jena neither). `test/realModels.test.ts` does the same for folders of real models (see the comment in the
-file); on 2026-12-16 all 30 real models read, validate, snapshot and simulate the same as in Java.
+reports, its canonical Turtle (byte for byte) and content hash, and the statements every editing scenario saves. `npm run browser-test` bundles a page that runs the same comparison in a browser (open
+http://localhost:8123/); on 2026-12-19, all 702 checks on the suite's 44 models passed in Chromium, including
+saving in all five formats (RDF/XML refuses a property IRI that does not end in an XML name and characters XML does
+not allow, as Jena does; the canonical form refuses blank nodes that are not trees and tags Turtle cannot write; tags
+that are not BCP 47 do not survive Turtle and JSON-LD, with Jena neither). `test/realModels.test.ts` does the same for folders of real models (see the comment in the
+file); on 2026-12-19 all 30 real models read, validate, snapshot, simulate and write the canonical form the same as
+in Java.
 
 Where JavaScript's own tools differ from Java's, the library does what Java does: RDF/XML is decoded with Java's
 single-byte charsets and UTF-16 rules (TextDecoder follows the WHATWG mappings), IRIs are split into namespace and
@@ -137,9 +176,7 @@ summed as in Java. Known differences of the platform:
 - RDF/XML in a multi-byte charset other than UTF-8 and UTF-16 (Shift_JIS, GB18030, ...) is decoded by TextDecoder,
   which may treat invalid byte sequences differently from Java. A charset that Java does not know but TextDecoder
   does is decoded with it, where Java falls back to UTF-8.
-- Language tags: the JavaScript parsers lowercase them, and `labels` gives them in Jena's case again (`en-US`,
-  `zh-Hant-TW`). A tag that Jena can neither parse nor format (such as `EN_US`) keeps its case in Java, here it is
-  lowercase. Turtle and N-Triples with a tag of more than 8 characters per subtag (which Jena reads) are refused by
+- Turtle and N-Triples with a language tag of more than 8 characters per subtag (which Jena reads) are refused by
   N3.js.
 
 ## Development

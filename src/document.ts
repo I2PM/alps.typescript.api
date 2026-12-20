@@ -2,6 +2,7 @@
 
 import { DataFactory, Store, type Literal, type NamedNode, type Quad, type Term } from "n3";
 import { VIEW_TYPES, PassElement, ProcessModel } from "./elements.js";
+import { canonicalTurtle } from "./canonical.js";
 import { detectFormat, parseText, serialize } from "./formats.js";
 import { ONTOLOGY_IRIS } from "./generated/schema.js";
 import { Alps, StandardPass } from "./generated/vocab.js";
@@ -18,7 +19,9 @@ import {
 } from "./issues.js";
 import { checkLiterals, invalidValues } from "./literalCheck.js";
 import { turtleLiteralLines } from "./turtleScan.js";
+import { jenaLangTag, jsonLdKeeps, langLiteral, writtenLanguage } from "./langTag.js";
 import { log } from "./logging.js";
+import { sha256Hex } from "./sha256.js";
 import { ValidationOptions, type ValidationReport } from "./validation.js";
 import { validate } from "./validator.js";
 
@@ -95,7 +98,9 @@ export class PassDocument {
     const name = options.name ?? "";
     const baseIri = options.baseIri ?? "urn:alps:document";
     const text = typeof data === "string" ? data : decodeText(data);
-    const format = options.format ?? detectFormat(name, text, formatFromFileName(name));
+    const requested = options.format ?? detectFormat(name, text, formatFromFileName(name));
+    // reading the canonical form is reading Turtle
+    const format = requested === RdfFormat.CANONICAL_TURTLE ? RdfFormat.TURTLE : requested;
     if (!format) throw new UnreadableDocumentError(`Unknown RDF format: ${name || "(text)"}`);
     const repair = (options.iriHandling ?? IriHandling.REPAIR) === IriHandling.REPAIR;
     let scan: ScanResult | undefined;
@@ -116,8 +121,11 @@ export class PassDocument {
     } catch (e) {
       throw new UnreadableDocumentError(`Not a readable ${format} document: ${name}: ${(e as Error).message}`, { cause: e });
     }
-    // as Java: only the default graph (JSON-LD may have named graphs)
-    const raw = new Store(quads.filter((q) => q.graph.termType === "DefaultGraph").map((q) => quad(q.subject, q.predicate, q.object)));
+    // as Java: only the default graph (JSON-LD may have named graphs), from JSON-LD only values whose language tag is
+    // well-formed BCP 47 (Jena's JSON-LD processor drops the others), and language tags in Jena's case
+    const raw = new Store(quads.filter((q) => q.graph.termType === "DefaultGraph"
+      && !(format === RdfFormat.JSON_LD && q.object.termType === "Literal" && q.object.language && !jsonLdKeeps(q.object.language)))
+      .map((q) => quad(q.subject, q.predicate, jenaCase(q.object))));
     // The line of an invalid literal, as the reference names it: Turtle where the literal starts (the scan), RDF/XML
     // where its element is closed (the parser). N-Triples and JSON-LD have none: the value is searched in the text as
     // written (repaired JSON-LD is written anew); so too if the Turtle scan cannot make sense of the text.
@@ -266,11 +274,30 @@ export class PassDocument {
 
   /**
    * The document in a format. By default links are written in both directions (see Links); Links.AS_STATED writes
-   * exactly the document's statements.
+   * exactly the document's statements. RdfFormat.CANONICAL_TURTLE rejects a document whose blank nodes do not form
+   * trees (see contentHash).
    */
   async serialize(format: RdfFormat, links: Links = Links.BOTH_DIRECTIONS): Promise<string> {
     const graph = links === Links.BOTH_DIRECTIONS ? withInverseLinks(this.raw, this.hierarchy) : this.raw;
+    if (format === RdfFormat.CANONICAL_TURTLE) return this.canonical(graph);
     return serialize(graph, format, this.prefixes);
+  }
+
+  /**
+   * The content hash: the lowercase hexadecimal SHA-256 of the document in RdfFormat.CANONICAL_TURTLE with links in
+   * both directions (the default of saving). Equal documents have equal hashes, in every PASS library, whatever file
+   * format and statement order they were loaded from; any change of a statement changes it. Synchronous, in Node and
+   * in browsers.
+   *
+   * @throws Error if the document's blank nodes do not form trees: a blank node is the object of several statements,
+   *   or can reach itself (see RdfFormat.CANONICAL_TURTLE)
+   */
+  contentHash(): string {
+    return sha256Hex(this.canonical(withInverseLinks(this.raw, this.hierarchy)));
+  }
+
+  private canonical(graph: Store): string {
+    return canonicalTurtle(graph, this.processModels.map((m) => m.iri));
   }
 
   // ---------------------------------------------------------------- internals for the views
@@ -466,4 +493,12 @@ function decodeText(data: Uint8Array): string {
 
 function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** A literal with its language tag in Jena's case (the tag as written, formatted as Jena formats it). */
+function jenaCase(term: Quad["object"]): Quad["object"] {
+  if (term.termType !== "Literal" || !term.language) return term;
+  const written = writtenLanguage(term as Literal & { id?: string });
+  const tag = jenaLangTag(written);
+  return tag === written ? term : langLiteral(term.value, tag, (term as Literal & { direction?: string }).direction ?? "");
 }

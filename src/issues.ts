@@ -10,6 +10,12 @@ export enum RdfFormat {
   N_TRIPLES = "N_TRIPLES",
   /** JSON-LD (.jsonld, .json); Protégé can also write it into .owl files. */
   JSON_LD = "JSON_LD",
+  /**
+   * Turtle in the canonical form shared by all PASS libraries: one statement per line, sorted, with fixed prefixes,
+   * so that every library writes the same text for the same model and git can diff and merge it line by line.
+   * Reading it is reading Turtle. No file extension selects it; name it when saving.
+   */
+  CANONICAL_TURTLE = "CANONICAL_TURTLE",
 }
 
 /** Guesses the format from a file name's extension alone. Loading also looks at the content. */

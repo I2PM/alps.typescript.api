@@ -1,10 +1,10 @@
 // The conformance suite's files (FORMAT.md in alps.conformance) for a loaded document. Free of Node APIs, so the
 // browser test (browser-test/) produces them with the same code as the Node tests.
 
-import { PassElement, sisi, type PassDocument, type ProcessModel } from "../src/index.js";
+import { PassElement, RdfFormat, sisi, type PassDocument, type ProcessModel } from "../src/index.js";
 
 /** The suite's files for a loaded document, by relative path (FORMAT.md in alps.conformance). */
-export function documentFiles(doc: PassDocument): Map<string, string> {
+export async function documentFiles(doc: PassDocument): Promise<Map<string, string>> {
   const files = new Map([
     ["load-issues.txt", text(doc.loadIssues.map((i) => `${i.kind} ${i.line} ${i.occurrences} | ${oneLine(i.message)}`))],
     ["reading.txt", text(reading(doc))],
@@ -23,6 +23,15 @@ export function documentFiles(doc: PassDocument): Map<string, string> {
     files.set(`${folder}/model-check-validated.json`,
       sisi.modelCheck(m, sisi.ModelCheckOptions.defaults().withValidation()).toJson());
   }
+  // the canonical form, or "refused" without canonical.ttl for blank nodes that are not trees
+  let hash: string;
+  try {
+    hash = doc.contentHash();
+  } catch {
+    hash = "refused";
+  }
+  if (hash !== "refused") files.set("canonical.ttl", await doc.serialize(RdfFormat.CANONICAL_TURTLE));
+  files.set("content-hash.txt", hash + "\n");
   return files;
 }
 

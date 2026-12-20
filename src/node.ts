@@ -13,7 +13,8 @@ export async function loadDocument(path: string, options: LoadOptions = {}): Pro
 }
 
 /**
- * Saves a document. The format defaults to the one the file name suggests; links are written in both directions
+ * Saves a document. The format defaults to the one the file name suggests; name it to save in another, such as
+ * RdfFormat.CANONICAL_TURTLE, which no file extension selects. Links are written in both directions
  * unless `links` is Links.AS_STATED. With the document's validation options, it is validated first and, with
  * rejectSaveWithErrors, not saved if it has errors. The text is produced first, so a failure leaves an existing file
  * intact.
