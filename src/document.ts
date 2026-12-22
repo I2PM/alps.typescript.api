@@ -2,8 +2,8 @@
 
 import { DataFactory, Store, type Literal, type NamedNode, type Quad, type Term } from "n3";
 import { VIEW_TYPES, PassElement, ProcessModel } from "./elements.js";
-import { canonicalTurtle } from "./canonical.js";
-import { detectFormat, parseText, serialize } from "./formats.js";
+import { canonicalTerms, canonicalTurtle, type CanonicalTerms } from "./canonical.js";
+import { detectFormat, parseText, parseTriples, serialize } from "./formats.js";
 import { ONTOLOGY_IRIS } from "./generated/schema.js";
 import { Alps, StandardPass } from "./generated/vocab.js";
 import { hierarchyFor, inferFrom, materialize, withdraw, withInverseLinks, type Hierarchy } from "./inference.js";
@@ -121,6 +121,26 @@ export class PassDocument {
     } catch (e) {
       throw new UnreadableDocumentError(`Not a readable ${format} document: ${name}: ${(e as Error).message}`, { cause: e });
     }
+    return PassDocument.fromQuads(quads, format, source, text, literalLines, issues, options, name, baseIri);
+  }
+
+  /**
+   * @internal Parses N-Triples synchronously (the merge's result): as `parse` with the format N_TRIPLES.
+   */
+  static _parseNTriples(text: string, baseIri: string): PassDocument {
+    let quads: Quad[];
+    try {
+      quads = parseTriples(text, RdfFormat.N_TRIPLES, baseIri);
+    } catch (e) {
+      throw new UnreadableDocumentError(`Not a readable ${RdfFormat.N_TRIPLES} document: : ${(e as Error).message}`, { cause: e });
+    }
+    return PassDocument.fromQuads(quads, RdfFormat.N_TRIPLES, text, text, new Map(), [], {}, "", baseIri);
+  }
+
+  /** The document of parsed statements; the rest of `parse`. */
+  private static fromQuads(quads: Quad[], format: RdfFormat, source: string, text: string,
+                           literalLines: Map<string, number>, issues: LoadIssue[], options: LoadOptions, name: string,
+                           baseIri: string): PassDocument {
     // as Java: only the default graph (JSON-LD may have named graphs), from JSON-LD only values whose language tag is
     // well-formed BCP 47 (Jena's JSON-LD processor drops the others), and language tags in Jena's case
     const raw = new Store(quads.filter((q) => q.graph.termType === "DefaultGraph"
@@ -294,6 +314,14 @@ export class PassDocument {
    */
   contentHash(): string {
     return sha256Hex(this.canonical(withInverseLinks(this.raw, this.hierarchy)));
+  }
+
+  /**
+   * @internal The statements of the canonical form (the default save statements) as canonical terms; used by the
+   * merge. Throws as contentHash.
+   */
+  _canonicalTerms(): CanonicalTerms[] {
+    return canonicalTerms(withInverseLinks(this.raw, this.hierarchy));
   }
 
   private canonical(graph: Store): string {

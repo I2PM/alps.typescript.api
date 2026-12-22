@@ -15,6 +15,9 @@
   (U+0000–U+0008, U+000B, U+000C, U+000E–U+001F, U+FFFE, U+FFFF); it was written into a file no XML parser reads.
 - New: the `alps` command line (package.json `bin`, Node.js only): `convert` between all formats including the
   canonical one, and `hash`.
+- New: `PassMerge.threeWay(base, ours, theirs)`, a three-way merge of PASS models with conflicts (`VALUE`, `DELETED`,
+  `INVALID`), synchronous and in browsers too; and the command `alps merge`, usable as git's merge driver (see the
+  README).
 - Fix: from JSON-LD, values whose language tag is not well-formed BCP 47 (such as `x`, `i-klingon` or
   `toolongprimarysubtag`) are dropped, as Jena's JSON-LD processor does; they were kept.
 - Fix: language tags keep their case where Jena keeps it: a tag Jena can neither parse nor format (such as `en_US`)

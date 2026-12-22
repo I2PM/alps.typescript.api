@@ -57,5 +57,6 @@ export {
   UnreadableDocumentError,
   formatFromFileName,
 } from "./issues.js";
+export { MergeConflict, MergeConflictKind, MergeResult, PassMerge } from "./merge.js";
 export { setLogger, type Logger } from "./logging.js";
 export * as sisi from "./sisi/index.js";

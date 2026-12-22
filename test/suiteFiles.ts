@@ -1,7 +1,7 @@
 // The conformance suite's files (FORMAT.md in alps.conformance) for a loaded document. Free of Node APIs, so the
 // browser test (browser-test/) produces them with the same code as the Node tests.
 
-import { PassElement, RdfFormat, sisi, type PassDocument, type ProcessModel } from "../src/index.js";
+import { PassDocument, PassElement, PassMerge, RdfFormat, sisi, type MergeResult, type ProcessModel } from "../src/index.js";
 
 /** The suite's files for a loaded document, by relative path (FORMAT.md in alps.conformance). */
 export async function documentFiles(doc: PassDocument): Promise<Map<string, string>> {
@@ -33,6 +33,27 @@ export async function documentFiles(doc: PassDocument): Promise<Map<string, stri
   if (hash !== "refused") files.set("canonical.ttl", await doc.serialize(RdfFormat.CANONICAL_TURTLE));
   files.set("content-hash.txt", hash + "\n");
   return files;
+}
+
+/**
+ * The suite's files for a merge case (FORMAT.md, merges): `merged.ttl` and `conflicts.txt`, or only `conflicts.txt`
+ * with `refused`. `undefined` stands for an empty file, an empty document.
+ */
+export async function mergeFiles(base: PassDocument | undefined, ours: PassDocument | undefined,
+                                 theirs: PassDocument | undefined): Promise<Map<string, string>> {
+  // an empty file is an empty document, without any statement: empty N-Triples
+  const empty = () => PassDocument._parseNTriples("", "http://example.org/empty");
+  let result: MergeResult;
+  try {
+    result = PassMerge.threeWay(base ?? empty(), ours ?? empty(), theirs ?? empty());
+  } catch (e) {
+    if (String((e as Error)?.message).startsWith("Cannot write canonical Turtle")) return new Map([["conflicts.txt", "refused\n"]]);
+    throw e;
+  }
+  return new Map([
+    ["merged.ttl", await result.merged.serialize(RdfFormat.CANONICAL_TURTLE)],
+    ["conflicts.txt", text(result.conflicts.map((c) => c.text))],
+  ]);
 }
 
 /** What an unreadable file gives. */

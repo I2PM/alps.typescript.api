@@ -1,12 +1,12 @@
 // The command line (src/cli.ts), as alps.java.api's AlpsCliTest: run in-process, and once as the built command.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { run } from "../src/cli.js";
-import { PassDocument } from "../src/index.js";
+import { PassDocument, RdfFormat, Subject } from "../src/index.js";
 import { saveDocument } from "../src/node.js";
 
 const dir = mkdtempSync(join(tmpdir(), "alps-cli-"));
@@ -39,6 +39,44 @@ describe("alps command line", () => {
     const lines = hash.out.trim().split(/\r?\n/);
     expect(lines[0]).toBe(`${doc.contentHash()}  ${owl}`);
     expect(lines[1], "same model, same hash").toBe(`${doc.contentHash()}  ${jsonld}`);
+  });
+
+  it("merges as a git merge driver", async () => {
+    const base = PassDocument.create("http://example.org/m");
+    const s = base.createProcessModel("M").createLayer("L").createSubject("S");
+    s.setLabel("Customer", "en");
+    // git's temporary files have no extension: --path tells the format
+    const b = join(dir, "b"), o = join(dir, "o"), t = join(dir, "t");
+    await saveDocument(base, b, { format: RdfFormat.CANONICAL_TURTLE });
+    s.setLabel("Client", "en");
+    await saveDocument(base, o, { format: RdfFormat.CANONICAL_TURTLE });
+    s.setLabel("Customer", "en");
+    s.setLabel("Kunde", "de");
+    await saveDocument(base, t, { format: RdfFormat.CANONICAL_TURTLE });
+
+    const clean = await alps("merge", b, o, t, "--path", "model.ttl");
+    expect(clean.code, clean.err).toBe(0);
+    const merged = await PassDocument.parse(readFileSync(o, "utf8"), { format: RdfFormat.TURTLE, baseIri: "http://example.org/m" });
+    expect(merged.elementById("S", Subject)?.labels).toEqual(new Map([["de", "Kunde"], ["en", "Client"]]));
+    expect(readFileSync(o, "utf8").startsWith("@prefix : "), "canonical Turtle for .ttl").toBe(true);
+
+    // a conflict: exit code 1, the file still written, the conflict on stderr and as a comment
+    s.setLabel("Buyer", "en");
+    await saveDocument(base, t, { format: RdfFormat.CANONICAL_TURTLE });
+    const out = join(dir, "merged.ttl");
+    const conflict = await alps("merge", b, o, t, "--path", "model.ttl", "--output", out);
+    expect(conflict.code).toBe(1);
+    expect(conflict.err.startsWith("Conflict: VALUE <http://example.org/m#S>"), conflict.err).toBe(true);
+    expect(readFileSync(out, "utf8").startsWith("# merge conflict: VALUE ")).toBe(true);
+    expect((await PassDocument.parse(readFileSync(out, "utf8"), { format: RdfFormat.TURTLE })).rawGraph.size,
+      "the comments are Turtle comments").toBeGreaterThan(0);
+
+    // an empty base (added on both sides)
+    writeFileSync(b, "");
+    expect((await alps("merge", b, o, t, "--path", "model.ttl", "--output", out)).code,
+      "Client and Buyer, both added: a conflict").toBe(1);
+    expect((await alps("merge", b, o)).code).toBe(2);
+    expect((await alps("merge", b, o, t, "--format", "xyz")).code).toBe(2);
   });
 
   it("reports wrong calls and missing files", async () => {

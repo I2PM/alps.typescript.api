@@ -2,9 +2,10 @@
 // results, as test/conformance.test.ts does in Node. Bundled by `npm run browser-test`; served by tools/serve.mjs.
 
 import { Links, PassDocument, RdfFormat, UnreadableDocumentError } from "../src/index.js";
-import { documentFiles, UNREADABLE } from "../test/suiteFiles.js";
+import { documentFiles, mergeFiles, UNREADABLE } from "../test/suiteFiles.js";
 
 interface Model { path: string; baseIri: string }
+interface MergeCase { name: string; files: Record<"base" | "ours" | "theirs", Model> }
 interface Outcome { model: string; file: string; ok: boolean; detail?: string }
 
 const log = document.getElementById("log")!;
@@ -98,6 +99,25 @@ async function check(model: Model): Promise<Outcome[]> {
   return outcomes;
 }
 
+/** A merge case: merged.ttl and conflicts.txt as in Node (an empty file is an empty document). */
+async function checkMerge(merge: MergeCase): Promise<Outcome[]> {
+  const load = async (side: "base" | "ours" | "theirs"): Promise<PassDocument | undefined> => {
+    const { path, baseIri } = merge.files[side];
+    const data = new Uint8Array(await (await fetch(`/suite/${path}`)).arrayBuffer());
+    return data.length ? PassDocument.parse(data, { name: path.split("/").pop()!, baseIri }) : undefined;
+  };
+  const files = await mergeFiles(await load("base"), await load("ours"), await load("theirs"));
+  const outcomes: Outcome[] = [];
+  const model = `merges/${merge.name}`;
+  for (const [file, actual] of files) {
+    const response = await fetch(`/suite/expected/merges/${merge.name}/${file}`);
+    const expected = response.ok ? await response.text() : undefined;
+    outcomes.push(expected === undefined ? { model, file, ok: false, detail: "not in the expected results" }
+      : { model, file, ok: actual === expected, detail: firstDifference(actual, expected) });
+  }
+  return outcomes;
+}
+
 async function main(): Promise<void> {
   const started = performance.now();
   const models: Model[] = await (await fetch("/suite-index.json")).json();
@@ -114,13 +134,26 @@ async function main(): Promise<void> {
       row(o);
     }
   }
+  const merges: MergeCase[] = await (await fetch("/suite-merges.json")).json();
+  for (const merge of merges) {
+    try {
+      for (const o of await checkMerge(merge)) {
+        all.push(o);
+        row(o);
+      }
+    } catch (e) {
+      const o = { model: `merges/${merge.name}`, file: "(run)", ok: false, detail: String((e as Error)?.stack ?? e) };
+      all.push(o);
+      row(o);
+    }
+  }
   const failed = all.filter((o) => !o.ok);
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
-  summary.textContent = `${all.length - failed.length} of ${all.length} checks passed on ${models.length} models`
+  summary.textContent = `${all.length - failed.length} of ${all.length} checks passed on ${models.length} models and ${merges.length} merges`
     + ` in ${seconds} s (${navigator.userAgent})`;
   summary.className = failed.length ? "fail" : "ok";
   (window as unknown as { browserTestResult: unknown }).browserTestResult = {
-    models: models.length, checks: all.length, failed, seconds, userAgent: navigator.userAgent,
+    models: models.length, merges: merges.length, checks: all.length, failed, seconds, userAgent: navigator.userAgent,
   };
 }
 

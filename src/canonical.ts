@@ -59,8 +59,34 @@ export function canonicalTurtle(store: Store, processModelIris: readonly string[
   return out;
 }
 
+/** A statement as its three canonical terms (full IRIs, canonical blank node names), as in the sort key. */
+export interface CanonicalTerms {
+  readonly subject: string;
+  readonly predicate: string;
+  readonly object: string;
+  /** The sort key: the N-Triples line. */
+  readonly line: string;
+}
+
+/** The statements of `store` as canonical terms, with the same refusals as `canonicalTurtle`. */
+export function canonicalTerms(store: Store): CanonicalTerms[] {
+  const statements = store.getQuads(null, null, null, null);
+  const names = blankNodeNames(statements);
+  return statements.map((s) => {
+    const subject = term(s.subject, names);
+    const predicate = iri(s.predicate.value);
+    const object = term(s.object, names);
+    return { subject, predicate, object, line: `${subject} ${predicate} ${object} .` };
+  });
+}
+
+/** The full term of an IRI, as in the sort key. */
+export function iriTerm(value: string): string {
+  return iri(value);
+}
+
 /** Compares by UTF-16 code units, as Java's String.compareTo. */
-function compare(a: string, b: string): number {
+export function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 

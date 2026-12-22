@@ -1,7 +1,7 @@
 // Writes the conformance suite's files (FORMAT.md in alps.conformance) with this library, and runs its editing
 // scenarios. Used by conformance.test.ts.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   BehaviorKind,
@@ -23,7 +23,7 @@ import {
   type Subject,
 } from "../src/index.js";
 import { loadDocument } from "../src/node.js";
-import { documentFiles, reading, UNREADABLE } from "./suiteFiles.js";
+import { documentFiles, mergeFiles, reading, UNREADABLE } from "./suiteFiles.js";
 
 export { reading };
 
@@ -44,6 +44,16 @@ export async function modelFiles(path: string): Promise<Map<string, string>> {
     if (e instanceof UnreadableDocumentError) return new Map(UNREADABLE);
     throw e;
   }
+}
+
+/** The suite's files for a merge case folder: base.*, ours.* and theirs.*; an empty file is an empty document. */
+export async function mergeCaseFiles(folder: string): Promise<Map<string, string>> {
+  const input = async (name: string): Promise<PassDocument | undefined> => {
+    const file = readdirSync(folder).find((f) => f.startsWith(name + "."));
+    if (!file) throw new Error(`no ${name}.* in ${folder}`);
+    return statSync(join(folder, file)).size === 0 ? undefined : loadDocument(join(folder, file));
+  };
+  return mergeFiles(await input("base"), await input("ours"), await input("theirs"));
 }
 
 // ---------------------------------------------------------------- editing scenarios

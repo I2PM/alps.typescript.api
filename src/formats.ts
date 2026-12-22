@@ -23,8 +23,7 @@ const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/;
 export async function parseText(text: string, format: RdfFormat, baseIri: string,
                                 literalLines?: Map<string, number>): Promise<Quad[]> {
   if (format === RdfFormat.TURTLE || format === RdfFormat.CANONICAL_TURTLE || format === RdfFormat.N_TRIPLES) {
-    return new N3Parser({ baseIRI: baseIri, factory: keepCaseFactory,
-      format: format === RdfFormat.N_TRIPLES ? "application/n-triples" : "text/turtle" }).parse(text);
+    return parseTriples(text, format, baseIri);
   }
   const prepared = format === RdfFormat.RDF_XML ? prepare(text) : undefined;
   const parser = prepared ? rdfXmlParser(baseIri, literalLines)
@@ -45,6 +44,12 @@ export async function parseText(text: string, format: RdfFormat, baseIri: string
     return canonical === undefined ? q
       : keepCaseFactory.quad(q.subject, q.predicate, keepCaseFactory.literal(canonical, o.datatype), q.graph) as Quad;
   });
+}
+
+/** Parses Turtle or N-Triples, synchronously (N3.js parses in one go). Throws the parser's error. */
+export function parseTriples(text: string, format: RdfFormat, baseIri: string): Quad[] {
+  return new N3Parser({ baseIRI: baseIri, factory: keepCaseFactory,
+    format: format === RdfFormat.N_TRIPLES ? "application/n-triples" : "text/turtle" }).parse(text);
 }
 
 /**

@@ -113,7 +113,8 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
   check validation at info, subjects, findings and validation reuse at debug). By default only warnings are shown,
   through `console.warn`.
 - Canonical Turtle (`RdfFormat.CANONICAL_TURTLE`), the same text in every PASS library, for git; the content hash
-  (`doc.contentHash()`); and an `alps` command line to convert and hash files (see below).
+  (`doc.contentHash()`); a three-way merge (`PassMerge.threeWay`); and an `alps` command line to convert, hash and
+  merge files, also as git's merge driver (see below).
 - `StandardPass` and `Alps`: the IRIs of all ontology terms, named as in Java and Python.
 - What the library needs from the ontologies is generated into the package (`npm run generate`), so nothing is
   parsed at startup.
@@ -153,13 +154,54 @@ npx alps hash order.owl order.ttl             # the same hash for both
 `jsonld`; `hash FILE...` prints each file's hash and name. The exit code is 0 on success, 1 if a file could not be
 read or written, 2 for wrong arguments.
 
+## Merging models, and git
+
+`PassMerge.threeWay(base, ours, theirs)` combines two edits of one model: what either side added or removed is added
+or removed, compared statement by statement (the direction of a link, the file format and the statement order do not
+matter). Where the edits collide, it reports conflicts:
+
+- `VALUE`: both sides changed a value that can only have one, differently (a label in one language, a transition's
+  target, a behavior's initial state, a duration, ...);
+- `DELETED`: one side deleted an element the other side changed;
+- `INVALID`: the merged model has a validation error neither side had.
+
+```ts
+import { PassMerge, RdfFormat } from "alps-typescript-api";
+
+const r = PassMerge.threeWay(base, ours, theirs);   // synchronous, in browsers too
+for (const c of r.conflicts) console.log(c.text);  // VALUE <...#Customer> <...#hasModelComponentLabel> @en | base: ... | ours: ... | theirs: ...
+const text = await r.merged.serialize(RdfFormat.CANONICAL_TURTLE);
+```
+
+The command `alps merge BASE OURS THEIRS [--output OUT] [--path P] [--format F]` (Node.js) makes this git's merge
+driver for PASS models. It writes the result to OURS (or OUT), lists conflicts on stderr and, in Turtle, as comments
+at the top of the file, and exits with 1 when there are conflicts. Keep the models in canonical Turtle (`.ttl`) and
+tell git about the driver:
+
+```sh
+# .gitattributes in the repository
+*.ttl text eol=lf merge=pass
+
+# once per clone (or in ~/.gitconfig); `alps` comes with the package: install the release .tgz with npm install -g,
+# or write the path to node_modules/.bin/alps
+git config merge.pass.name "PASS model merge"
+git config merge.pass.driver "alps merge %O %A %B --path %P"
+```
+
+`git merge` and `git pull` then merge models statement by statement. With conflicts, git marks the file as
+conflicted; the file holds the merged model with both values and lists the conflicts in comments at the top. Fix it in
+any tool, save, and `git add` it. Merge buttons on GitHub or GitLab do not run merge drivers: merge such branches
+locally. The rules are specified in alps.conformance's
+[FORMAT.md](https://github.com/I2PM/alps.conformance/blob/main/FORMAT.md), the same in every PASS library.
+
 ## Same results as the other libraries
 
 `test/conformance.test.ts` checks the library against the shared conformance suite,
 [alps.conformance](https://github.com/I2PM/alps.conformance) (found next to this project or through
 `ALPS_CONFORMANCE`): how every model reads, its load issues, its validation findings, its snapshot, its SiSi
-reports, its canonical Turtle (byte for byte) and content hash, and the statements every editing scenario saves. `npm run browser-test` bundles a page that runs the same comparison in a browser (open
-http://localhost:8123/); on 2026-12-19, all 702 checks on the suite's 44 models passed in Chromium, including
+reports, its canonical Turtle (byte for byte) and content hash, the statements every editing scenario saves, and the
+result and conflicts of every merge case. `npm run browser-test` bundles a page that runs the same comparison in a browser (open
+http://localhost:8123/); on 2026-12-20, all 718 checks on the suite's 44 models and 8 merge cases passed in Chromium, including
 saving in all five formats (RDF/XML refuses a property IRI that does not end in an XML name and characters XML does
 not allow, as Jena does; the canonical form refuses blank nodes that are not trees and tags Turtle cannot write; tags
 that are not BCP 47 do not survive Turtle and JSON-LD, with Jena neither). `test/realModels.test.ts` does the same for folders of real models (see the comment in the

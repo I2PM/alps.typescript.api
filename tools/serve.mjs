@@ -1,5 +1,6 @@
 // A tiny static server for the browser test: browser-test/ at /, the conformance suite at /suite/, and the list of
-// its models at /suite-index.json (with the base IRIs Node's loadDocument would use, so results are comparable).
+// its models at /suite-index.json (with the base IRIs Node's loadDocument would use, so results are comparable), and
+// its merge cases at /suite-merges.json.
 // Usage: node tools/serve.mjs [port]   (the suite is found next to this project or through ALPS_CONFORMANCE)
 
 import { createServer } from "node:http";
@@ -32,6 +33,19 @@ createServer((req, res) => {
       path: relative(join(suite, "models"), p).replaceAll("\\", "/"),
       baseIri: pathToFileURL(p).href,
     }));
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(list));
+    return;
+  }
+  if (url === "/suite-merges.json") {
+    // the merge cases: each with the files of base, ours and theirs and the base IRIs loadDocument would use
+    const dir = join(suite, "merges");
+    const list = existsSync(dir) ? readdirSync(dir).sort().map((name) => ({
+      name,
+      files: Object.fromEntries(["base", "ours", "theirs"].map((side) => {
+        const file = readdirSync(join(dir, name)).find((f) => f.startsWith(side + "."));
+        return [side, { path: `merges/${name}/${file}`, baseIri: pathToFileURL(join(dir, name, file)).href }];
+      })),
+    })) : [];
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(list));
     return;
   }

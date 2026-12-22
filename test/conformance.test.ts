@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { Parser, Store } from "n3";
 import { describe, expect, it } from "vitest";
 import { Links, RdfFormat } from "../src/index.js";
-import { modelFiles, runScenario } from "./conformance.js";
+import { mergeCaseFiles, modelFiles, runScenario } from "./conformance.js";
 
 const candidates = [process.env.ALPS_CONFORMANCE, join(import.meta.dirname, "..", "..", "alps.conformance")];
 const SUITE = candidates.find((c) => c && existsSync(join(c, "FORMAT.md")));
@@ -30,6 +30,17 @@ describe.skipIf(!SUITE)("conformance suite", () => {
     // a refused document has no canonical form
     expect(actual.has("canonical.ttl"), `${model}: canonical.ttl`)
       .toBe(existsSync(join(suite, "expected", model, "canonical.ttl")));
+  });
+
+  const merges = SUITE && existsSync(join(suite, "merges")) ? readdirSync(join(suite, "merges")).sort() : [];
+
+  it.each(merges)("merge %s", async (name) => {
+    const actual = await mergeCaseFiles(join(suite, "merges", name));
+    for (const [file, text] of actual) {
+      expect(text, `${name}: ${file}`).toBe(readFileSync(join(suite, "expected", "merges", name, file), "utf8"));
+    }
+    // a refused merge has no merged document
+    expect(actual.has("merged.ttl"), `${name}: merged.ttl`).toBe(existsSync(join(suite, "expected", "merges", name, "merged.ttl")));
   });
 
   it.each(scenarios)("scenario %s", async (scenario) => {
