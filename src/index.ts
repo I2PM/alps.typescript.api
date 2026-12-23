@@ -2,7 +2,8 @@
  * alps-typescript-api: load, inspect, edit and save subject-oriented process models (PASS) as defined by the
  * Standard PASS 1.1.0 and ALPS 0.9.0 ontologies. The TypeScript counterpart of alps.java.api and alps.python.api.
  *
- * Runs in Node.js and in browsers. In Node, `alps-typescript-api/node` adds loading from and saving to files.
+ * Runs in Node.js and in browsers. In Node, `alps-typescript-api/node` adds files: opening, loading and
+ * saving.
  */
 
 export { PassDocument, type LoadOptions } from "./document.js";
@@ -57,6 +58,7 @@ export {
   UnreadableDocumentError,
   formatFromFileName,
 } from "./issues.js";
+export { ConcurrentChangeError, type ModelLocation, type StoredModel } from "./location.js";
 export { MergeConflict, MergeConflictKind, MergeResult, PassMerge } from "./merge.js";
 export { setLogger, type Logger } from "./logging.js";
 export * as sisi from "./sisi/index.js";

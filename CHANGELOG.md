@@ -18,6 +18,10 @@
 - New: `PassMerge.threeWay(base, ours, theirs)`, a three-way merge of PASS models with conflicts (`VALUE`, `DELETED`,
   `INVALID`), synchronous and in browsers too; and the command `alps merge`, usable as git's merge driver (see the
   README).
+- New: `openDocument(location)` (Node.js) and `PassDocument.open(location)` open a model from where it is stored and
+  `doc.save()` writes it back, but never over a change by someone else (`ConcurrentChangeError`);
+  `doc.mergeWithStored()` combines both versions. `ModelLocation` stands for the place: files now (`fileLocation`,
+  `modelLocation`), own kinds of storage, in browsers too, by implementing it.
 - Fix: from JSON-LD, values whose language tag is not well-formed BCP 47 (such as `x`, `i-klingon` or
   `toolongprimarysubtag`) are dropped, as Jena's JSON-LD processor does; they were kept.
 - Fix: language tags keep their case where Jena keeps it: a tag Jena can neither parse nor format (such as `en_US`)

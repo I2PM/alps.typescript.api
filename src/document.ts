@@ -20,7 +20,9 @@ import {
 import { checkLiterals, invalidValues } from "./literalCheck.js";
 import { turtleLiteralLines } from "./turtleScan.js";
 import { jenaLangTag, jsonLdKeeps, langLiteral, writtenLanguage } from "./langTag.js";
+import { InTurn, type ModelLocation, type StoredModel } from "./location.js";
 import { log } from "./logging.js";
+import { PassMerge, type MergeResult } from "./merge.js";
 import { sha256Hex } from "./sha256.js";
 import { ValidationOptions, type ValidationReport } from "./validation.js";
 import { validate } from "./validator.js";
@@ -48,6 +50,11 @@ export interface LoadOptions {
   validation?: ValidationOptions;
 }
 
+/** The stored state a document started from; its content is the base of a merge. */
+interface Origin extends StoredModel {
+  readonly location: ModelLocation;
+}
+
 /**
  * A PASS document: an RDF graph holding process models and their elements.
  *
@@ -70,6 +77,16 @@ export class PassDocument {
   private lastValidation: ValidationReport | undefined;
   private lastValidationRevision = -1;
   private lastValidationOptions: ValidationOptions | undefined;
+  /** Where the document was opened or last saved with saveAs, and what is stored there as far as it knows. */
+  private origin: Origin | undefined;
+  /** The `revision` that is stored at the origin; -1 if the document differs from it from the start. */
+  private storedRevision = -1;
+  /** The raw statements at `storedRevision`, to notice direct edits of rawGraph that `revision` misses. */
+  private storedStatements: readonly Quad[] = [];
+  /** Whether the document was loaded with IriHandling.STRICT; a merge then refuses invalid IRIs as well. */
+  private strictIris = false;
+  /** Saves and merges with the stored model run one after the other, so each knows what the one before stored. */
+  private readonly storing = new InTurn();
 
   private constructor(private readonly raw: Store, readonly baseIri: string,
                       readonly loadIssues: readonly LoadIssue[] = [], prefixes: Record<string, string> = {}) {
@@ -125,6 +142,20 @@ export class PassDocument {
   }
 
   /**
+   * Opens the model stored at a location; `save()` writes it back there. In Node, `openDocument` of
+   * `alps-typescript-api/node` also takes a file path.
+   */
+  static async open(location: ModelLocation, options: LoadOptions = {}): Promise<PassDocument> {
+    const stored = await location.read();
+    const doc = await PassDocument.parse(stored.content,
+      { ...options, format: stored.format, baseIri: stored.baseIri, name: location.name });
+    doc.origin = originAt(location, stored);
+    doc.storedRevision = doc.revision;
+    doc.storedStatements = doc.raw.getQuads(null, null, null, null);
+    return doc;
+  }
+
+  /**
    * @internal Parses N-Triples synchronously (the merge's result): as `parse` with the format N_TRIPLES.
    */
   static _parseNTriples(text: string, baseIri: string): PassDocument {
@@ -160,6 +191,7 @@ export class PassDocument {
     const declared = raw.getSubjects(namedNode(RDF_TYPE), namedNode(OWL + "Ontology"), null)
       .filter((s) => s.termType === "NamedNode").map((s) => s.value).sort();
     const doc = new PassDocument(raw, declared[0] ?? baseIri, issues);
+    doc.strictIris = options.iriHandling === IriHandling.STRICT;
     if (options.validation) {
       doc.validationOptions = options.validation;
       if (options.validation.validateOnLoad && options.validation.enabled) options.validation.onReport(doc.validate());
@@ -324,8 +356,122 @@ export class PassDocument {
     return canonicalTerms(withInverseLinks(this.raw, this.hierarchy));
   }
 
+  /**
+   * @internal Validates if the validationOptions say so, and throws if they refuse to save the document. Every way of
+   * saving starts with this.
+   */
+  _validateBeforeSaving(): void {
+    const validation = this.validationOptions;
+    if (!validation.validateOnSave || !validation.enabled) return;
+    const report = this.validate();
+    validation.onReport(report);
+    if (validation.rejectSaveWithErrors && !report.conforms) {
+      throw new Error(`Not saved: validation found ${report.errors.length} error(s)\n${report}`);
+    }
+  }
+
   private canonical(graph: Store): string {
     return canonicalTurtle(graph, this.processModels.map((m) => m.iri));
+  }
+
+  // ---------------------------------------------------------------- location
+
+  /**
+   * Where the document was opened or last saved with `saveAs`; undefined for documents that were created or loaded
+   * with `parse` or `loadDocument`.
+   */
+  get location(): ModelLocation | undefined {
+    return this.origin?.location;
+  }
+
+  /**
+   * Whether the document has changes that are not stored at its `location`. True for a document without a location.
+   * Direct edits of `rawGraph` are noticed too: while `revision` is that of the stored state, the statements
+   * themselves are compared with it.
+   */
+  get hasUnsavedChanges(): boolean {
+    if (this.origin === undefined || this.storedRevision !== this.revision) return true;
+    // the numbers of statements are equal here, so the statements are the same if every stored one is still there
+    if (this.storedStatements.every((q) => this.raw.has(q))) return false;
+    // a direct edit that `revision` missed: count it, and drop what was derived from the statements before it, so
+    // that validation before saving sees the document as it is
+    this.hierarchyCache = undefined;
+    this.changed(true);
+    return true;
+  }
+
+  /**
+   * Saves the document back to its `location`. Does nothing without changes (see `hasUnsavedChanges`). Validates
+   * first if the validationOptions say so.
+   *
+   * The document may be edited while it is being saved: what is stored is one state of it, and later edits count as
+   * unsaved changes. A save that is called while another one is running waits for it.
+   *
+   * Rejects with a ConcurrentChangeError if someone else changed the stored model since the document was opened or
+   * last saved; nothing is written then, and `mergeWithStored()` helps. Rejects with an Error if the document has no
+   * location; use `saveAs`.
+   */
+  async save(): Promise<void> {
+    await this.storing.run(async () => {
+      const from = this.requireOrigin();
+      if (this.hasUnsavedChanges) await this.store(from.location, from.revision);
+    });
+  }
+
+  /**
+   * Saves the document to a location, replacing what is stored there, and makes it the document's `location`. With
+   * the document's own location it overwrites the changes of others. A failure changes nothing.
+   */
+  async saveAs(location: ModelLocation): Promise<void> {
+    await this.storing.run(() => this.store(location, undefined));
+  }
+
+  private async store(location: ModelLocation, expectedRevision: string | undefined): Promise<void> {
+    const format = location.format;
+    this._validateBeforeSaving();
+    // serialize reads all statements before it first waits, so the text is the state of exactly this revision
+    const revision = this.revision;
+    const statements = this.raw.getQuads(null, null, null, null);
+    const content = new TextEncoder().encode(await this.serialize(format));
+    const stored = await location.write(content, expectedRevision);
+    this.origin = originAt(location, { revision: stored, content, format, baseIri: this.baseIri });
+    this.storedRevision = revision;
+    this.storedStatements = statements;
+  }
+
+  /**
+   * Merges this document with the model stored at its `location` now, after `save()` failed with a
+   * ConcurrentChangeError: `base` is the state that was opened or last saved, `ours` this document, `theirs` the
+   * stored one (see PassMerge). This document and the stored model are not changed. The merged document has the same
+   * location: look at the conflicts, then `save()` it.
+   *
+   * Rejects with an Error if the document has no location, or if one of the documents cannot be merged (see
+   * PassMerge.threeWay).
+   */
+  async mergeWithStored(): Promise<MergeResult> {
+    return this.storing.run(async () => {
+      const from = this.requireOrigin();
+      const now = await from.location.read();
+      const base = await this.reload(from);
+      const theirs = await this.reload(now);
+      const result = PassMerge.threeWay(base, this, theirs);
+      const merged = result.merged;
+      merged.origin = originAt(from.location, now);
+      merged.validationOptions = this.validationOptions;
+      merged.strictIris = this.strictIris;
+      return result;
+    });
+  }
+
+  /** Reads a stored state for a merge: like the document, but without telling listeners or validating. */
+  private reload(stored: StoredModel): Promise<PassDocument> {
+    return PassDocument.parse(stored.content, { format: stored.format, baseIri: stored.baseIri, name: stored.baseIri,
+      iriHandling: this.strictIris ? IriHandling.STRICT : IriHandling.REPAIR });
+  }
+
+  private requireOrigin(): Origin {
+    if (!this.origin) throw new Error("The document has no location; use saveAs");
+    return this.origin;
   }
 
   // ---------------------------------------------------------------- internals for the views
@@ -515,7 +661,14 @@ function sameChecks(a: ValidationOptions, b: ValidationOptions): boolean {
   return same(a.checks, b.checks) && same(a.disabledRules, b.disabledRules) && a.minimumSeverity === b.minimumSeverity;
 }
 
-function decodeText(data: Uint8Array): string {
+function originAt(location: ModelLocation, stored: StoredModel): Origin {
+  // Without a revision, the next save would overwrite the changes of others unnoticed.
+  if (!stored.revision) throw new Error(`The location gave no revision: ${location.name}`);
+  return { location, content: stored.content, format: stored.format, baseIri: stored.baseIri, revision: stored.revision };
+}
+
+/** @internal The text of a document's bytes, as UTF-8. */
+export function decodeText(data: Uint8Array): string {
   return new TextDecoder("utf-8").decode(data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf ? data.subarray(3) : data);
 }
 

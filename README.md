@@ -112,6 +112,8 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
 - Logging: `setLogger({ debug, info, warn })` receives the library's messages (a summary of every SiSi run and model
   check validation at info, subjects, findings and validation reuse at debug). By default only warnings are shown,
   through `console.warn`.
+- Opening a model from where it is stored and saving it back without overwriting the changes of others
+  (`openDocument`, `doc.save()`, `doc.mergeWithStored()`), for files and own kinds of storage (see below).
 - Canonical Turtle (`RdfFormat.CANONICAL_TURTLE`), the same text in every PASS library, for git; the content hash
   (`doc.contentHash()`); a three-way merge (`PassMerge.threeWay`); and an `alps` command line to convert, hash and
   merge files, also as git's merge driver (see below).
@@ -153,6 +155,42 @@ npx alps hash order.owl order.ttl             # the same hash for both
 `convert IN OUT [--format F] [--links-as-stated]` takes F as `rdfxml`, `turtle`, `canonical`, `ntriples` or
 `jsonld`; `hash FILE...` prints each file's hash and name. The exit code is 0 on success, 1 if a file could not be
 read or written, 2 for wrong arguments.
+
+## Files, and other places
+
+`openDocument` opens a model from the place where it is stored, and `save()` writes it back there:
+
+```ts
+import { openDocument } from "alps-typescript-api/node";
+
+const doc = await openDocument("order.ttl");   // a file path or file: URI, e.g. from a configuration file
+// ... edit ...
+await doc.save();
+```
+
+`save()` never overwrites the work of others. If the stored model has changed since it was opened, it writes nothing
+and rejects with a `ConcurrentChangeError`; `mergeWithStored()` then combines both versions (see
+[below](#merging-models-and-git)):
+
+```ts
+try {
+  await doc.save();
+} catch (e) {
+  if (!(e instanceof ConcurrentChangeError)) throw e;
+  const r = await doc.mergeWithStored();       // my changes + what is stored now
+  if (r.clean) await r.merged.save();          // otherwise look at r.conflicts first
+}
+```
+
+Without changes (`doc.hasUnsavedChanges`), `save()` leaves the file alone. The document can be edited while it is
+being saved; those edits count as unsaved. `.ttl` files are written in canonical Turtle, the form made for git.
+`doc.saveAs(fileLocation(path))` moves a document to another place, replacing what is there; `saveDocument(doc, path)`
+writes a copy. `fileLocation(path, format)` is a file in the given format, whatever its extension. For files, the check and the writing are two steps, so a change by another program in the very moment
+between them goes unnoticed.
+
+Other kinds of storage, such as a database or a browser's storage, are added by implementing `ModelLocation`: a name,
+a format, and methods that read and write a model as bytes with a revision. `PassDocument.open(location)` opens a
+model from there, in browsers too. The rest of the program stays the same.
 
 ## Merging models, and git
 
