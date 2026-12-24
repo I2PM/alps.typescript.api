@@ -306,7 +306,8 @@ describe("models on a server, as in Java", () => {
     plainFiles.set("/page", "<html><body>Welcome</body></html>");
     await expect(openDocument(`${base}/page`)).rejects.toThrow();
     await stop();
-    await expect(PassDocument.open(graph())).rejects.toThrow(/^No answer from .*: .*ECONN/);
+    // with the system's reason: "ECONNREFUSED", or "other side closed" if a kept connection ends at that moment
+    await expect(PassDocument.open(graph())).rejects.toThrow(/^No answer from http\S+: \S/);
   });
 
   it("reads model files from any server", async () => {
