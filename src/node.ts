@@ -1,4 +1,4 @@
-/** Loading from and saving to files, for Node.js (the rest of the library also runs in a browser). */
+/** Loading from and saving to files, and locations given as text, for Node.js (the rest of the library also runs in a browser). */
 
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -6,8 +6,9 @@ import { basename, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PassDocument, decodeText, type LoadOptions } from "./document.js";
 import { detectFormat } from "./formats.js";
+import { HttpLocation } from "./httpLocation.js";
 import { Links, RdfFormat, UnreadableDocumentError, formatFromFileName } from "./issues.js";
-import { ConcurrentChangeError, InTurn, type ModelLocation, type StoredModel } from "./location.js";
+import { ConcurrentChangeError, inTurn, type ModelLocation, type StoredModel } from "./location.js";
 
 /** Loads a document from a file. The format is taken from the content and the file name. */
 export async function loadDocument(path: string, options: LoadOptions = {}): Promise<PassDocument> {
@@ -34,20 +35,24 @@ export async function saveDocument(doc: PassDocument, path: string,
 }
 
 /**
- * Opens the model stored at a location, or at one given as text: a file path or a `file:` URI (see `modelLocation`).
- * `doc.save()` writes it back there. Rejects with Node's ENOENT error if the file does not exist.
+ * Opens the model stored at a location, or at one given as text: a file path, a `file:` URI, or the `http:` or
+ * `https:` address of a model on a server (see `modelLocation`). `doc.save()` writes it back there. Rejects with an
+ * error whose `code` is "ENOENT" if there is no such file or model.
  */
 export async function openDocument(location: string | ModelLocation, options: LoadOptions = {}): Promise<PassDocument> {
   return PassDocument.open(typeof location === "string" ? modelLocation(location) : location, options);
 }
 
 /**
- * The location a text names, for example one from a configuration file: a file path or a `file:` URI.
+ * The location a text names, for example one from a configuration file: a file path, a `file:` URI, or the
+ * `http:` or `https:` address of a model on a server (see HttpLocation, also for servers that want a login).
  *
- * @throws Error for `http:` and `https:`, which are not supported yet, and for a `file:` URI that names no file
+ * @throws Error for an address that is not valid or contains a user name or password, and for a `file:` URI that names
+ *   no file
  */
 export function modelLocation(text: string): ModelLocation {
-  if (/^https?:\/\//i.test(text)) throw new Error(`Models on a server are not supported yet: ${text}`);
+  // also mistyped ones (https:/server/m): they are no file names
+  if (/^https?:/i.test(text)) return HttpLocation.at(text);
   if (!/^file:/i.test(text)) return fileLocation(text);
   // refused as by Java; URL would silently name another file (file:a.ttl is /a.ttl, and what follows # or ? is dropped)
   if (!/^file:\//i.test(text) || /[?#]/.test(text)) throw new Error(`Not the URI of a file: ${text}`);
@@ -114,22 +119,6 @@ class FileLocation implements ModelLocation {
 
 function revisionOf(content: Uint8Array): string {
   return createHash("sha256").update(content).digest("hex");
-}
-
-/**
- * The files being read or written. Two documents of this program that save to one file at the same time must take
- * turns; otherwise both would compare before either writes, and one would overwrite the other's changes.
- */
-const busy = new Map<string, InTurn>();
-
-async function inTurn<T>(file: string, action: () => Promise<T>): Promise<T> {
-  let turns = busy.get(file);
-  if (!turns) busy.set(file, turns = new InTurn());
-  try {
-    return await turns.run(action);
-  } finally {
-    if (turns.idle && busy.get(file) === turns) busy.delete(file);
-  }
 }
 
 export * from "./index.js";

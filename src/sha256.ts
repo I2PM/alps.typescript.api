@@ -64,10 +64,10 @@ export function sha256(data: Uint8Array): Uint8Array {
   return out;
 }
 
-/** The lowercase hexadecimal SHA-256 of the UTF-8 bytes of a text. */
-export function sha256Hex(text: string): string {
+/** The lowercase hexadecimal SHA-256 of some bytes, or of the UTF-8 bytes of a text. */
+export function sha256Hex(data: string | Uint8Array): string {
   let hex = "";
-  for (const byte of sha256(encoder.encode(text))) hex += byte.toString(16).padStart(2, "0");
+  for (const byte of sha256(typeof data === "string" ? encoder.encode(data) : data)) hex += byte.toString(16).padStart(2, "0");
   return hex;
 }
 

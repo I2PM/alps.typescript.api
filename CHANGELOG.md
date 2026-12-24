@@ -20,8 +20,12 @@
   README).
 - New: `openDocument(location)` (Node.js) and `PassDocument.open(location)` open a model from where it is stored and
   `doc.save()` writes it back, but never over a change by someone else (`ConcurrentChangeError`);
-  `doc.mergeWithStored()` combines both versions. `ModelLocation` stands for the place: files now (`fileLocation`,
-  `modelLocation`), own kinds of storage, in browsers too, by implementing it.
+  `doc.mergeWithStored()` combines both versions. `ModelLocation` stands for the place: files (`fileLocation`), servers, or own
+  kinds of storage by implementing it.
+- New: models on a server, in Node.js and browsers. `openDocument("https://...")` and
+  `PassDocument.open(HttpLocation.at("https://..."))` work with triple stores that speak the SPARQL 1.1 Graph Store
+  Protocol (tested with Apache Jena Fuseki and Oxigraph) and with model files at any web address; `HttpLocation` takes
+  `Credentials` for servers with a login.
 - Fix: from JSON-LD, values whose language tag is not well-formed BCP 47 (such as `x`, `i-klingon` or
   `toolongprimarysubtag`) are dropped, as Jena's JSON-LD processor does; they were kept.
 - Fix: language tags keep their case where Jena keeps it: a tag Jena can neither parse nor format (such as `en_US`)

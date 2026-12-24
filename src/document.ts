@@ -50,6 +50,15 @@ export interface LoadOptions {
   validation?: ValidationOptions;
 }
 
+/** Options for parsing a document from text or bytes. */
+interface ParseOptions extends LoadOptions {
+  format?: RdfFormat;
+  baseIri?: string;
+  name?: string;
+  /** @internal Does not log load issues: for reading a stored model only to compare it. */
+  _quiet?: boolean;
+}
+
 /** The stored state a document started from; its content is the base of a merge. */
 interface Origin extends StoredModel {
   readonly location: ModelLocation;
@@ -110,7 +119,7 @@ export class PassDocument {
    * Turtle and N-Triples by name, RDF/XML and JSON-LD by content, so an .owl file that Protégé saved as JSON-LD is read
    * correctly. Invalid IRIs are repaired and reported (`loadIssues`), or refused with IriHandling.STRICT.
    */
-  static async parse(data: string | Uint8Array, options: LoadOptions & { format?: RdfFormat; baseIri?: string; name?: string } = {}):
+  static async parse(data: string | Uint8Array, options: ParseOptions = {}):
     Promise<PassDocument> {
     const name = options.name ?? "";
     const baseIri = options.baseIri ?? "urn:alps:document";
@@ -143,7 +152,8 @@ export class PassDocument {
 
   /**
    * Opens the model stored at a location; `save()` writes it back there. In Node, `openDocument` of
-   * `alps-typescript-api/node` also takes a file path.
+   * `alps-typescript-api/node` also takes a file path or an address. Rejects with an error whose `code` is "ENOENT" if
+   * there is no stored model.
    */
   static async open(location: ModelLocation, options: LoadOptions = {}): Promise<PassDocument> {
     const stored = await location.read();
@@ -170,7 +180,7 @@ export class PassDocument {
 
   /** The document of parsed statements; the rest of `parse`. */
   private static fromQuads(quads: Quad[], format: RdfFormat, source: string, text: string,
-                           literalLines: Map<string, number>, issues: LoadIssue[], options: LoadOptions, name: string,
+                           literalLines: Map<string, number>, issues: LoadIssue[], options: ParseOptions, name: string,
                            baseIri: string): PassDocument {
     // as Java: only the default graph (JSON-LD may have named graphs), from JSON-LD only values whose language tag is
     // well-formed BCP 47 (Jena's JSON-LD processor drops the others), and language tags in Jena's case
@@ -187,7 +197,7 @@ export class PassDocument {
     issues.push(...checkLiterals(raw.getQuads(null, null, null, null), format === RdfFormat.JSON_LD ? text : source,
       literalLines));
     for (const issue of issues) options.onIssue?.(issue);
-    if (issues.length) log.warn(`Loaded ${name || "a document"} with ${issues.length} issue(s); first: ${issues[0].message}`);
+    if (issues.length && !options._quiet) log.warn(`Loaded ${name || "a document"} with ${issues.length} issue(s); first: ${issues[0].message}`);
     const declared = raw.getSubjects(namedNode(RDF_TYPE), namedNode(OWL + "Ontology"), null)
       .filter((s) => s.termType === "NamedNode").map((s) => s.value).sort();
     const doc = new PassDocument(raw, declared[0] ?? baseIri, issues);
@@ -463,9 +473,9 @@ export class PassDocument {
     });
   }
 
-  /** Reads a stored state for a merge: like the document, but without telling listeners or validating. */
+  /** Reads a stored state for a merge: like the document, but without telling listeners, logging or validating. */
   private reload(stored: StoredModel): Promise<PassDocument> {
-    return PassDocument.parse(stored.content, { format: stored.format, baseIri: stored.baseIri, name: stored.baseIri,
+    return PassDocument.parse(stored.content, { format: stored.format, baseIri: stored.baseIri, name: stored.baseIri, _quiet: true,
       iriHandling: this.strictIris ? IriHandling.STRICT : IriHandling.REPAIR });
   }
 

@@ -9,6 +9,7 @@ import { DataFactory } from "n3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ConcurrentChangeError,
+  HttpLocation,
   IriHandling,
   InvalidIriError,
   PassDocument,
@@ -209,8 +210,15 @@ describe("model locations, as in Java", () => {
     customer(opened).setLabel("Client", "en");
     await saveDocument(opened, join(dir, "copy.ttl"));
     expect(opened.hasUnsavedChanges, "saveDocument writes a copy; the document stays where it was").toBe(true);
-    expect(() => modelLocation("https://example.org/model")).toThrow(/not supported yet/);
-    expect(() => modelLocation("HTTP://example.org/model")).toThrow(/not supported yet/);
+    for (const address of ["https://example.org/model", "HTTP://example.org/model"]) {
+      expect(modelLocation(address)).toBeInstanceOf(HttpLocation);
+      expect(modelLocation(address).name).toBe(address);
+    }
+    // mistyped addresses are no file names
+    for (const address of ["https:/example.org/m.ttl", "http:example.org/m.ttl", "HTTPS:/example.org/m.ttl"]) {
+      expect(() => modelLocation(address), address).toThrow(/Not a valid http\(s\) address/);
+      await expect(openDocument(address), address).rejects.toThrow(/Not a valid http\(s\) address/);
+    }
   });
 
   it("does not save what validation refuses", async () => {

@@ -113,7 +113,8 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
   check validation at info, subjects, findings and validation reuse at debug). By default only warnings are shown,
   through `console.warn`.
 - Opening a model from where it is stored and saving it back without overwriting the changes of others
-  (`openDocument`, `doc.save()`, `doc.mergeWithStored()`), for files and own kinds of storage (see below).
+  (`openDocument`, `doc.save()`, `doc.mergeWithStored()`), for files, models on a
+  server and own kinds of storage (see below).
 - Canonical Turtle (`RdfFormat.CANONICAL_TURTLE`), the same text in every PASS library, for git; the content hash
   (`doc.contentHash()`); a three-way merge (`PassMerge.threeWay`); and an `alps` command line to convert, hash and
   merge files, also as git's merge driver (see below).
@@ -188,6 +189,47 @@ being saved; those edits count as unsaved. `.ttl` files are written in canonical
 writes a copy. `fileLocation(path, format)` is a file in the given format, whatever its extension. For files, the check and the writing are two steps, so a change by another program in the very moment
 between them goes unnoticed.
 
+### On a server
+
+The location can also be the address of a model on a server; nothing else in the program changes:
+
+```ts
+const doc = await openDocument("https://server/dataset/data?graph=http%3A%2F%2Fexample.org%2Forder");
+```
+
+This is a named graph of a triple store that speaks the SPARQL 1.1 Graph Store Protocol, such as
+[Apache Jena Fuseki](https://jena.apache.org/documentation/fuseki2/) or [Oxigraph](https://github.com/oxigraph/oxigraph)
+(both are tested). `HttpLocation.graph` builds the address, and takes a login if the server wants one. It works in
+browsers too, where `PassDocument.open` takes the place of `openDocument`:
+
+```ts
+import { Credentials, HttpLocation, PassDocument } from "alps-typescript-api";
+
+const order = HttpLocation.graph("https://server/dataset/data", "http://example.org/order")
+  .withCredentials(Credentials.basic(user, password));      // or Credentials.bearer(token)
+const doc = await PassDocument.open(order);
+```
+
+Any other web address of a model file works too (`HttpLocation.at(address)`); saving needs a server that accepts `PUT`
+there. If there is no model, opening rejects with an error whose `code` is `"ENOENT"`, as for files.
+
+- **Changes of others** are noticed as with files: the library compares the model's content before writing. If the
+  server sends an `ETag`, the write is bound to exactly that state; Fuseki and Oxigraph send none, so a change in the
+  very moment between the check and the writing goes unnoticed.
+- **Logins** are sent over HTTPS only, or to your own computer, and never to another address the server points to. They
+  do not belong into the address. `Credentials` can also be an own function, asynchronous if needed, to ask the user or
+  renew a token.
+- **Values** may come back written differently: Fuseki's database and Oxigraph store `007` as `7`; Oxigraph also stores
+  `PT0H30M` as `PT30M` and `xsd:positiveInteger` as `xsd:integer`. The library does not take that for a change.
+- **In a browser**, a server at another address than the page must allow the page to use it (CORS): the method `PUT` and
+  the header `Content-Type` for saving, the header `Authorization` for a login. The browser asks for this permission
+  without the login, so a server that wants a login for that question too (Fuseki does) needs a proxy in front of it,
+  or the page from the same address. Oxigraph 0.5 does not name `PUT` in its answer, even with `--cors`,
+  so saving there from a page needs a proxy as well. An `ETag` is only visible if the server lists it in
+  `Access-Control-Expose-Headers` (and must then allow the header `If-Match`); without it, the content is compared.
+
+### Other kinds of storage
+
 Other kinds of storage, such as a database or a browser's storage, are added by implementing `ModelLocation`: a name,
 a format, and methods that read and write a model as bytes with a revision. `PassDocument.open(location)` opens a
 model from there, in browsers too. The rest of the program stays the same.
@@ -239,7 +281,7 @@ locally. The rules are specified in alps.conformance's
 `ALPS_CONFORMANCE`): how every model reads, its load issues, its validation findings, its snapshot, its SiSi
 reports, its canonical Turtle (byte for byte) and content hash, the statements every editing scenario saves, and the
 result and conflicts of every merge case. `npm run browser-test` bundles a page that runs the same comparison in a browser (open
-http://localhost:8123/); on 2026-12-20, all 718 checks on the suite's 44 models and 8 merge cases passed in Chromium, including
+http://localhost:8123/, or http://localhost:8123/?server=http://localhost:3030/ds/data to also save to a real server); on 2026-12-20, all 718 checks on the suite's 44 models and 8 merge cases passed in Chromium, including
 saving in all five formats (RDF/XML refuses a property IRI that does not end in an XML name and characters XML does
 not allow, as Jena does; the canonical form refuses blank nodes that are not trees and tags Turtle cannot write; tags
 that are not BCP 47 do not survive Turtle and JSON-LD, with Jena neither). `test/realModels.test.ts` does the same for folders of real models (see the comment in the
@@ -258,6 +300,9 @@ summed as in Java. Known differences of the platform:
   does is decoded with it, where Java falls back to UTF-8.
 - Turtle and N-Triples with a language tag of more than 8 characters per subtag (which Jena reads) are refused by
   N3.js.
+
+`test/realServers.test.ts` runs against real triple stores named in `ALPS_SERVERS` (see the comment in the file); it is
+skipped without them.
 
 ## Development
 

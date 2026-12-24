@@ -1,7 +1,9 @@
 // Runs the library in a browser on the conformance suite's models and compares every file with the suite's expected
 // results, as test/conformance.test.ts does in Node. Bundled by `npm run browser-test`; served by tools/serve.mjs.
+// With ?server=<Graph Store Protocol address>, such as http://localhost:8123/?server=http://localhost:3030/ds/data, it also
+// opens, edits and saves a model on that server, in a new graph urn:uuid:...; the server must allow this page (CORS).
 
-import { Links, PassDocument, RdfFormat, UnreadableDocumentError } from "../src/index.js";
+import { ConcurrentChangeError, HttpLocation, Links, PassDocument, RdfFormat, UnreadableDocumentError } from "../src/index.js";
 import { documentFiles, mergeFiles, UNREADABLE } from "../test/suiteFiles.js";
 
 interface Model { path: string; baseIri: string }
@@ -118,6 +120,59 @@ async function checkMerge(merge: MergeCase): Promise<Outcome[]> {
   return outcomes;
 }
 
+/** A model on a real server: missing, saved, opened, edited, changed by someone else, and merged. */
+async function checkServer(store: string): Promise<Outcome[]> {
+  const outcomes: Outcome[] = [];
+  const graph = HttpLocation.graph(store, `urn:uuid:${crypto.randomUUID()}`);
+  const step = async (file: string, action: () => Promise<boolean>): Promise<void> => {
+    let ok = false;
+    let detail = "";
+    try {
+      ok = await action();
+    } catch (e) {
+      detail = String((e as Error)?.stack ?? e);
+    }
+    outcomes.push({ model: graph.name, file, ok, detail });
+  };
+  const failsWith = (promise: Promise<unknown>, expected: (e: unknown) => boolean): Promise<boolean> =>
+    promise.then(() => false, (e) => {
+      if (expected(e)) return true;
+      throw e;
+    });
+  const labels = async () => (await PassDocument.open(graph)).processModels[0].labels;
+
+  await step("missing model", () => failsWith(PassDocument.open(graph), (e) => (e as { code?: string }).code === "ENOENT"));
+  await step("save as", async () => {
+    const data = new Uint8Array(await (await fetch("/suite/models/basic/order-process.ttl")).arrayBuffer());
+    const model = await PassDocument.parse(data, { name: "order-process.ttl" });
+    await model.saveAs(graph);
+    return (await PassDocument.open(graph)).elements().length === model.elements().length;
+  });
+  await step("edit and save twice", async () => {
+    const doc = await PassDocument.open(graph);
+    for (const label of ["läbel €😀", "Order"]) {
+      doc.processModels[0].setLabel(label, "nl");
+      await doc.save();
+      if ((await labels()).get("nl") !== label) return false;
+    }
+    return !doc.hasUnsavedChanges;
+  });
+  await step("concurrent change and merge", async () => {
+    const mine = await PassDocument.open(graph);
+    const other = await PassDocument.open(graph);
+    other.processModels[0].setLabel("Other", "fr");
+    await other.save();
+    mine.processModels[0].setLabel("Mine", "es");
+    if (!await failsWith(mine.save(), (e) => e instanceof ConcurrentChangeError)) return false;
+    if ((await labels()).has("es")) return false;
+    const merge = await mine.mergeWithStored();
+    await merge.merged.save();
+    const end = await labels();
+    return merge.clean && end.get("fr") === "Other" && end.get("es") === "Mine";
+  });
+  return outcomes;
+}
+
 async function main(): Promise<void> {
   const started = performance.now();
   const models: Model[] = await (await fetch("/suite-index.json")).json();
@@ -147,13 +202,21 @@ async function main(): Promise<void> {
       row(o);
     }
   }
+  const server = new URLSearchParams(location.search).get("server");
+  if (server) {
+    for (const o of await checkServer(server)) {
+      all.push(o);
+      row(o);
+    }
+  }
   const failed = all.filter((o) => !o.ok);
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   summary.textContent = `${all.length - failed.length} of ${all.length} checks passed on ${models.length} models and ${merges.length} merges`
+    + (server ? ` and on ${server}` : "")
     + ` in ${seconds} s (${navigator.userAgent})`;
   summary.className = failed.length ? "fail" : "ok";
   (window as unknown as { browserTestResult: unknown }).browserTestResult = {
-    models: models.length, merges: merges.length, checks: all.length, failed, seconds, userAgent: navigator.userAgent,
+    models: models.length, merges: merges.length, checks: all.length, server, failed, seconds, userAgent: navigator.userAgent,
   };
 }
 

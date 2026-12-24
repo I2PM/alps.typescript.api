@@ -18,16 +18,17 @@ export interface StoredModel {
  * Where a model is stored: the place `PassDocument.open` reads it from and `doc.save()` writes it back to. A program
  * that uses locations does not depend on the kind of storage.
  *
- * `alps-typescript-api/node` brings files (`fileLocation`, `modelLocation`). Other storages (a database, a web
- * service, a browser's storage) are added by implementing this interface: a name, a format, and two methods that read
- * and write a whole model as bytes, with a revision that tells whether it has changed.
+ * The library brings models on a server (`HttpLocation`) and, in `alps-typescript-api/node`, files (`fileLocation`);
+ * `modelLocation` there chooses by a text, for example from a configuration file. Other storages (a database, a
+ * browser's storage) are added by implementing this interface: a name, a format, and two methods that read and write a
+ * whole model as bytes, with a revision that tells whether it has changed.
  */
 export interface ModelLocation {
   /** A name for messages, such as the file's path. */
   readonly name: string;
   /** The format `write` gets the model in. A getter may throw if there is none (a file name that tells no format). */
   readonly format: RdfFormat;
-  /** Reads the stored model. Rejects if there is none (for a file with Node's ENOENT error). */
+  /** Reads the stored model. Rejects with an error whose `code` is "ENOENT" if there is none. */
   read(): Promise<StoredModel>;
   /**
    * Stores a model, replacing the stored one, and returns the new revision.
@@ -52,6 +53,9 @@ export class ConcurrentChangeError extends Error {
   }
 }
 
+/** @internal The `code` of the error that says there is no stored model: the one Node gives for a missing file. */
+export const MODEL_NOT_FOUND = "ENOENT";
+
 /** @internal Runs asynchronous actions one after the other. An action starts at once if no other is running. */
 export class InTurn {
   private last: Promise<unknown> | undefined;
@@ -72,5 +76,22 @@ export class InTurn {
     } finally {
       if (this.last === mine) this.last = undefined;
     }
+  }
+}
+
+/**
+ * The places being read or written. Two documents of this program that save to one place at the same time must take
+ * turns; otherwise both would compare before either writes, and one would overwrite the other's changes.
+ */
+const busy = new Map<string, InTurn>();
+
+/** @internal Runs an action when no other one of this program is running for the place (a file's path, an address). */
+export async function inTurn<T>(place: string, action: () => Promise<T>): Promise<T> {
+  let turns = busy.get(place);
+  if (!turns) busy.set(place, turns = new InTurn());
+  try {
+    return await turns.run(action);
+  } finally {
+    if (turns.idle && busy.get(place) === turns) busy.delete(place);
   }
 }
