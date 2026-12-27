@@ -13,9 +13,13 @@ export interface XmlElement {
 const NAME = /[A-Za-z_:À-￿][-A-Za-z0-9._:·À-￿]*/y;
 const PREDEFINED: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 
+/** How deep elements may be nested (reading them is recursive) */
+const MAX_DEPTH = 100;
+
 /** Parses a document and returns its root element. */
 export function parseXml(text: string): XmlElement {
   let i = 0;
+  let depth = 0;
   const fail = (what: string): never => {
     const before = text.slice(0, i);
     const line = before.split("\n").length;
@@ -59,6 +63,7 @@ export function parseXml(text: string): XmlElement {
   };
   const element = (): XmlElement => {
     if (text[i] !== "<") fail("syntax error");
+    if (depth >= MAX_DEPTH) fail(`elements nested more than ${MAX_DEPTH} levels deep`);
     i++;
     const tag = name();
     for (;;) {
@@ -109,7 +114,9 @@ export function parseXml(text: string): XmlElement {
         if (end < 0) fail("unclosed token");
         i = end + 2;
       } else if (text[i] === "<") {
+        depth++;
         children.push(element());
+        depth--;
       } else {
         let end = text.indexOf("<", i);
         if (end < 0) end = text.length;

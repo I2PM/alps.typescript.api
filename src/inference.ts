@@ -193,7 +193,7 @@ function closure(direct: Map<string, Set<string>>): Map<string, Set<string>> {
       const next = todo.pop()!;
       if (seen.has(next) || next === start) continue;
       seen.add(next);
-      todo.push(...(direct.get(next) ?? []));
+      for (const above of direct.get(next) ?? []) todo.push(above);
     }
     result.set(start, seen);
   }

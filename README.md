@@ -6,20 +6,27 @@ A TypeScript library to load, inspect, edit and save **subject-oriented process 
 counterpart of [alps.java.api](https://github.com/I2PM/alps.java.api) and
 [alps.python.api](https://github.com/I2PM/alps.python.api), built on [N3.js](https://github.com/rdfjs/N3.js).
 
-> **Version 1.1.1**, the counterpart of alps.java.api 1.1.1 (named after Standard PASS 1.1.0, which it implements
+> **Version 1.2.0**, the counterpart of alps.java.api 1.2.0 (named after Standard PASS 1.1.0, which it implements
 > together with ALPS 0.9.0). It offers everything the Java library does: loading, inference, typed views, editing,
-> saving, validation, snapshots, and SiSi with its model check. All give exactly the Java library's results, on every
-> model of the shared conformance suite (in Node and in a browser) and on 30 real models, and statement for statement
-> when editing. Within version 1, everything except `sisi` keeps its compatibility: minor versions only add. SiSi is
-> experimental, like its Java port, and may still change. See [CHANGELOG.md](CHANGELOG.md).
+> saving, merging, models on servers, validation, snapshots, and SiSi with its model check. All give exactly the Java
+> library's results, on every model of the shared conformance suite (in Node and in a browser) and on 30 real models,
+> and statement for statement when editing. Within version 1, everything except `sisi` keeps its compatibility: minor
+> versions only add. SiSi is experimental, like its Java port, and may still change. See
+> [CHANGELOG.md](CHANGELOG.md).
 
-**New to the library?** [Getting started](https://github.com/I2PM/alps.typescript.api/blob/main/docs/GETTING_STARTED.md) builds, saves, loads, checks and walks through a
-small process model in about 15 minutes.
+**New to the library?** Three tutorials, 10 to 15 minutes each:
+
+- [Getting started](https://github.com/I2PM/alps.typescript.api/blob/main/docs/GETTING_STARTED.md):
+  build, save, open, check and walk through a small process model.
+- [Working together on a model](https://github.com/I2PM/alps.typescript.api/blob/main/docs/WORKING_TOGETHER.md):
+  several people change one model without losing anything, with files, git or a server.
+- [Checking and simulating a model](https://github.com/I2PM/alps.typescript.api/blob/main/docs/CHECK_AND_SIMULATE.md):
+  find what is wrong with a model from another tool, repair it, and calculate how long the process takes.
 
 ## Installing
 
 ```sh
-npm install https://github.com/I2PM/alps.typescript.api/releases/download/v1.1.1/alps-typescript-api-1.1.1.tgz
+npm install https://github.com/I2PM/alps.typescript.api/releases/download/v1.2.0/alps-typescript-api-1.2.0.tgz
 ```
 
 or, from a clone, `npm install` (which builds `dist/`) and `npm pack`. Node.js 22 or later, or any current browser
@@ -27,19 +34,33 @@ through a bundler; the dependencies are N3.js, jsonld, jsonld-streaming-parser a
 
 ## Quick start
 
-A longer introduction, step by step, is [Getting started](https://github.com/I2PM/alps.typescript.api/blob/main/docs/GETTING_STARTED.md).
+Open a model, change it, and save it back:
 
 ```ts
-import { loadDocument, saveDocument, sisi, Check, StateKind, ValidationOptions } from "alps-typescript-api/node";
+import { openDocument, Subject } from "alps-typescript-api/node";
 
-const doc = await loadDocument("order-process.owl");     // RDF/XML, JSON-LD, Turtle, N-Triples
+const doc = await openDocument("order-process.owl");     // RDF/XML, JSON-LD, Turtle or N-Triples
+doc.elementById("Customer", Subject)?.setLabel("Kunde", "de");
+await doc.save();                                        // back to the same file
+```
+
+The code uses `import` and `await` at the top level, so it needs `"type": "module"` in your `package.json` (or a file
+name that ends in `.mts`). A longer introduction, step by step, is
+[Getting started](https://github.com/I2PM/alps.typescript.api/blob/main/docs/GETTING_STARTED.md).
+
+This is an overview of the rest:
+
+```ts
+import { openDocument, saveDocument, sisi, Check, StateKind, ValidationOptions } from "alps-typescript-api/node";
+
+const doc = await openDocument("order-process.owl");
 
 for (const model of doc.processModels) {
   for (const subject of model.subjects) {
     console.log(subject.label, subject.kind, subject.isStartSubject);
     for (const state of subject.baseBehavior?.states ?? []) {
       for (const t of state.outgoingTransitions) {
-        console.log("  ", state.label, t.kind, "->", t.target?.label, t.messageType?.label, t.partner?.label);
+        console.log("  ", state.id, t.kind, "->", t.target?.id, t.messageType?.label, t.partner?.label);
       }
     }
   }
@@ -72,13 +93,13 @@ console.log(result.report());
 const check = sisi.modelCheck(doc.processModels[0], sisi.ModelCheckOptions.defaults().withValidation());
 console.log(check.toString(), check.constructionProblems, check.toJson());
 
-await saveDocument(doc, "out.owl");                       // links in both directions; { links: Links.AS_STATED }
+await saveDocument(doc, "out.owl");                       // a copy; links in both directions, or { links: Links.AS_STATED }
 ```
 
 In a browser (or anywhere without files), parse text or bytes: `await PassDocument.parse(text, { name: "model.owl" })`
 and write with `await doc.serialize(RdfFormat.TURTLE)`. Bundlers such as esbuild or Vite take the package as it is
-(about 180 KB minified and gzipped, most of it the RDF parsers); `alps-typescript-api/node` is for Node only. Loading is asynchronous because the JavaScript RDF parsers
-are; everything after it is synchronous.
+(about 200 KB minified and gzipped, most of it the RDF parsers); `alps-typescript-api/node` is for Node only. Opening,
+loading and saving are asynchronous; everything else is synchronous.
 
 Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outgoingTransitions`; setters
 `state.isEndState = true`), but the concepts, kinds and rules are those of the Java and Python libraries.
@@ -93,6 +114,8 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
 - Editing that keeps the model consistent and writes what the PASS tools write; cascading delete.
 - Tolerant loading: invalid IRIs are repaired the same way as in Java and Python and reported, or refused with
   `IriHandling.STRICT`; values that do not match their datatype are kept and reported.
+- Safe with models from other people: files made to use up memory or to contact other computers are refused, see
+  [SECURITY.md](https://github.com/I2PM/alps.typescript.api/blob/main/SECURITY.md).
 - Validation in five groups of checks (structure via the bundled SHACL shapes, contradictions, link types,
   behavior, interaction), with severities and stable rule names; on demand, on load or before saving. The few SHACL
   features the shapes use are evaluated directly, so no SHACL engine is needed and validation is synchronous.
@@ -174,6 +197,8 @@ and rejects with a `ConcurrentChangeError`; `mergeWithStored()` then combines bo
 [below](#merging-models-and-git)):
 
 ```ts
+import { ConcurrentChangeError } from "alps-typescript-api/node";
+
 try {
   await doc.save();
 } catch (e) {
@@ -281,11 +306,11 @@ locally. The rules are specified in alps.conformance's
 `ALPS_CONFORMANCE`): how every model reads, its load issues, its validation findings, its snapshot, its SiSi
 reports, its canonical Turtle (byte for byte) and content hash, the statements every editing scenario saves, and the
 result and conflicts of every merge case. `npm run browser-test` bundles a page that runs the same comparison in a browser (open
-http://localhost:8123/, or http://localhost:8123/?server=http://localhost:3030/ds/data to also save to a real server); on 2026-12-20, all 718 checks on the suite's 44 models and 8 merge cases passed in Chromium, including
+http://localhost:8123/, or http://localhost:8123/?server=http://localhost:3030/ds/data to also save to a real server); on 2026-12-25, all 935 checks on the suite's 81 models and 8 merge cases passed in Chromium, including
 saving in all five formats (RDF/XML refuses a property IRI that does not end in an XML name and characters XML does
 not allow, as Jena does; the canonical form refuses blank nodes that are not trees and tags Turtle cannot write; tags
 that are not BCP 47 do not survive Turtle and JSON-LD, with Jena neither). `test/realModels.test.ts` does the same for folders of real models (see the comment in the
-file); on 2026-12-19 all 30 real models read, validate, snapshot, simulate and write the canonical form the same as
+file); on 2026-12-24 all 30 real models read, validate, snapshot, simulate and write the canonical form the same as
 in Java.
 
 Where JavaScript's own tools differ from Java's, the library does what Java does: RDF/XML is decoded with Java's
@@ -321,6 +346,8 @@ conformance suite checked out next to this project, on Node.js 22, 24 and 26.
 
 - [alps.java.api](https://github.com/I2PM/alps.java.api), the reference implementation
 - [alps.python.api](https://github.com/I2PM/alps.python.api), the Python counterpart
+- [alps.net.api](https://github.com/I2PM/alps.net.api/tree/main/v2), the C# counterpart
+- [alps.rust.api](https://github.com/I2PM/alps.rust.api), the Rust counterpart
 - [Standard PASS ontology](https://github.com/I2PM/Standard-PASS-Ontology),
   [ALPS_ONT](https://github.com/MatthesElstermann/ALPS_ONT)
 

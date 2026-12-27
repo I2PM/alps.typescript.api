@@ -7,7 +7,8 @@ import { detectFormat, parseText, parseTriples, serialize } from "./formats.js";
 import { ONTOLOGY_IRIS } from "./generated/schema.js";
 import { Alps, StandardPass } from "./generated/vocab.js";
 import { hierarchyFor, inferFrom, materialize, withdraw, withInverseLinks, type Hierarchy } from "./inference.js";
-import { decode, expandInternalEntities, scanJsonLd, scanRdfXml, type ScanResult } from "./iriRepair.js";
+import { checkJsonNesting, checkTurtleNesting, checkXmlNesting, expandEntities } from "./documentLimits.js";
+import { decode, scanJsonLd, scanRdfXml, type ScanResult } from "./iriRepair.js";
 import {
   InvalidIriError,
   IriHandling,
@@ -48,6 +49,12 @@ export interface LoadOptions {
    * report goes to onReport.
    */
   validation?: ValidationOptions;
+  /**
+   * Also loads contexts that a JSON-LD document only refers to (`"@context": "https://..."`); default false. Without
+   * it, such a document is refused, because loading it would make this computer contact any address the document
+   * names. Only for documents from people you trust.
+   */
+  allowRemoteContexts?: boolean;
 }
 
 /** Options for parsing a document from text or bytes. */
@@ -94,6 +101,8 @@ export class PassDocument {
   private storedStatements: readonly Quad[] = [];
   /** Whether the document was loaded with IriHandling.STRICT; a merge then refuses invalid IRIs as well. */
   private strictIris = false;
+  /** Whether the document was loaded with allowRemoteContexts; a merge then loads them as well. */
+  private remoteContexts = false;
   /** Saves and merges with the stored model run one after the other, so each knows what the one before stored. */
   private readonly storing = new InTurn();
 
@@ -129,22 +138,30 @@ export class PassDocument {
     const format = requested === RdfFormat.CANONICAL_TURTLE ? RdfFormat.TURTLE : requested;
     if (!format) throw new UnreadableDocumentError(`Unknown RDF format: ${name || "(text)"}`);
     const repair = (options.iriHandling ?? IriHandling.REPAIR) === IriHandling.REPAIR;
-    let scan: ScanResult | undefined;
+    const literalLines = new Map<string, number>();
+    const issues: LoadIssue[] = [];
+    let source = text;
+    let quads: Quad[];
     try {
+      // files made to do harm are refused before a parser, or the recursive walk through JSON, sees them
+      if (format === RdfFormat.JSON_LD) checkJsonNesting(text);
+      else if (format !== RdfFormat.RDF_XML) checkTurtleNesting(text);
+      let scan: ScanResult | undefined;
       if (format === RdfFormat.RDF_XML) scan = scanRdfXml(typeof data === "string" ? data : decode(data), repair);
       else if (format === RdfFormat.JSON_LD) scan = scanJsonLd(text.replace(/^﻿/, ""), repair);
+      if (scan) {
+        if (!repair && scan.issues.length) throw new InvalidIriError(scan.issues);
+        for (const issue of scan.issues) issues.push(issue);
+        source = scan.text;
+      }
+      if (format === RdfFormat.RDF_XML) {
+        source = expandEntities(source);
+        checkXmlNesting(source);
+        requireQualifiedRoot(source);
+      }
+      quads = await parseText(source, format, baseIri, literalLines, options.allowRemoteContexts);
     } catch (e) {
-      throw new UnreadableDocumentError(`Not a readable ${format} document: ${name}: ${(e as Error).message}`, { cause: e });
-    }
-    const issues: LoadIssue[] = [...(scan?.issues ?? [])];
-    if (!repair && issues.length) throw new InvalidIriError(issues);
-    const source = format === RdfFormat.RDF_XML ? expandInternalEntities(scan!.text) : scan?.text ?? text;
-    if (format === RdfFormat.RDF_XML) requireQualifiedRoot(source, name);
-    let quads: Quad[];
-    const literalLines = new Map<string, number>();
-    try {
-      quads = await parseText(source, format, baseIri, literalLines);
-    } catch (e) {
+      if (e instanceof InvalidIriError) throw e;
       throw new UnreadableDocumentError(`Not a readable ${format} document: ${name}: ${(e as Error).message}`, { cause: e });
     }
     return PassDocument.fromQuads(quads, format, source, text, literalLines, issues, options, name, baseIri);
@@ -194,14 +211,15 @@ export class PassDocument {
       const lines = turtleLiteralLines(source, invalidValues(quads));
       if (lines) for (const [value, line] of lines) literalLines.set(value, line);
     }
-    issues.push(...checkLiterals(raw.getQuads(null, null, null, null), format === RdfFormat.JSON_LD ? text : source,
-      literalLines));
+    const invalid = checkLiterals(raw.getQuads(null, null, null, null), format === RdfFormat.JSON_LD ? text : source, literalLines);
+    for (const issue of invalid) issues.push(issue);
     for (const issue of issues) options.onIssue?.(issue);
     if (issues.length && !options._quiet) log.warn(`Loaded ${name || "a document"} with ${issues.length} issue(s); first: ${issues[0].message}`);
     const declared = raw.getSubjects(namedNode(RDF_TYPE), namedNode(OWL + "Ontology"), null)
       .filter((s) => s.termType === "NamedNode").map((s) => s.value).sort();
     const doc = new PassDocument(raw, declared[0] ?? baseIri, issues);
     doc.strictIris = options.iriHandling === IriHandling.STRICT;
+    doc.remoteContexts = options.allowRemoteContexts ?? false;
     if (options.validation) {
       doc.validationOptions = options.validation;
       if (options.validation.validateOnLoad && options.validation.enabled) options.validation.onReport(doc.validate());
@@ -342,7 +360,15 @@ export class PassDocument {
   async serialize(format: RdfFormat, links: Links = Links.BOTH_DIRECTIONS): Promise<string> {
     const graph = links === Links.BOTH_DIRECTIONS ? withInverseLinks(this.raw, this.hierarchy) : this.raw;
     if (format === RdfFormat.CANONICAL_TURTLE) return this.canonical(graph);
-    return serialize(graph, format, this.prefixes);
+    const text = await serialize(graph, format, this.prefixes);
+    if (format === RdfFormat.JSON_LD) {   // lists are written inside each other; what is saved must be readable again
+      try {
+        checkJsonNesting(text);
+      } catch (e) {
+        throw new Error(`Could not write the document as ${format}: ${(e as Error).message}`);
+      }
+    }
+    return text;
   }
 
   /**
@@ -469,6 +495,7 @@ export class PassDocument {
       merged.origin = originAt(from.location, now);
       merged.validationOptions = this.validationOptions;
       merged.strictIris = this.strictIris;
+      merged.remoteContexts = this.remoteContexts;
       return result;
     });
   }
@@ -476,7 +503,7 @@ export class PassDocument {
   /** Reads a stored state for a merge: like the document, but without telling listeners, logging or validating. */
   private reload(stored: StoredModel): Promise<PassDocument> {
     return PassDocument.parse(stored.content, { format: stored.format, baseIri: stored.baseIri, name: stored.baseIri, _quiet: true,
-      iriHandling: this.strictIris ? IriHandling.STRICT : IriHandling.REPAIR });
+      iriHandling: this.strictIris ? IriHandling.STRICT : IriHandling.REPAIR, allowRemoteContexts: this.remoteContexts });
   }
 
   private requireOrigin(): Origin {
@@ -570,7 +597,7 @@ export class PassDocument {
         const doomed = !inverse ? this.raw.getQuads(subject, namedNode(stated), obj as never, null)
           : obj?.termType !== "Literal" ? this.raw.getQuads(obj as never, namedNode(stated), subject, null) : [];
         this.raw.removeQuads(doomed);
-        removed.push(...doomed);
+        for (const q of doomed) removed.push(q);
       }
     }
     // nothing removed (such as clearing the source of a new transition): the inferences stay valid
@@ -635,7 +662,7 @@ export class PassDocument {
       const node = namedNode(iri);
       for (const statements of [this.raw.getQuads(node, null, null, null), this.raw.getQuads(null, null, node, null)]) {
         this.raw.removeQuads(statements);
-        removed.push(...statements);
+        for (const q of statements) removed.push(q);
       }
       this.views.delete(iri);
     }
@@ -645,23 +672,20 @@ export class PassDocument {
 
 /**
  * RDF/XML needs a namespaced root element (rdf:RDF or a typed node); a parser could otherwise read any other XML file,
- * such as an HTML export, as an empty model.
+ * such as an HTML export, as an empty model. The text has no document type declaration any more.
  */
-function requireQualifiedRoot(text: string, name: string): void {
+function requireQualifiedRoot(text: string): void {
   let rest = text.replace(/^﻿/, "");
   for (;;) {
     rest = rest.trimStart();
     if (rest.startsWith("<?")) rest = rest.slice(rest.indexOf("?>") + 2);
     else if (rest.startsWith("<!--")) rest = rest.slice(rest.indexOf("-->") + 3);
-    else if (rest.startsWith("<!DOCTYPE")) {
-      const bracket = rest.indexOf("[");
-      const close = rest.indexOf(">");
-      rest = rest.slice(bracket >= 0 && bracket < close ? rest.indexOf("]>") + 2 : close + 1);
-    } else break;
+    else break;
   }
-  const tag = /^<([^\s/>]+)([^>]*)>/.exec(rest);
-  if (tag && !tag[1].includes(":") && !/\sxmlns\s*=/.test(tag[2])) {
-    throw new UnreadableDocumentError(`Not a readable RDF_XML document: ${name}: the root element <${tag[1]}> has no namespace`);
+  const tag = rest.slice(0, rest.indexOf(">") + 1);
+  const root = /^<([^\s/>]+)/.exec(tag);
+  if (root && !root[1].includes(":") && !/\sxmlns\s*=/.test(tag)) {
+    throw new Error(`the root element <${root[1]}> has no namespace`);
   }
 }
 

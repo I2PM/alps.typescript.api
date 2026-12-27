@@ -1,43 +1,74 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-27)
 
-- Fix: `labels` was ordered by label text; it is ordered by language tag, as in Java and the other PASS libraries
-  (snapshots too). Which label `label` returns does not change.
-- New: [Getting started](docs/GETTING_STARTED.md), a tutorial whose program and output a test keeps up to date.
-- New: `doc.elementById(id, Subject)` finds an element of a given kind by its ID, typed, without `as Subject`.
-- New: `RdfFormat.CANONICAL_TURTLE`, a Turtle form that every PASS library writes byte for byte the same (one
-  statement per line, sorted, fixed prefixes, blank node names from their content), for git diffs and merges; and
+Working together on models: `openDocument` and `doc.save()` work with files and with models on a server and never
+overwrite the changes of others, a three-way merge combines both versions, and canonical Turtle makes models readable
+in git. Three tutorials show it step by step. As in 1.1.1, the results are those of alps.java.api of the same version.
+
+New:
+
+- Three tutorials, with programs and output that a test keeps up to date:
+  [Getting started](https://github.com/I2PM/alps.typescript.api/blob/main/docs/GETTING_STARTED.md),
+  [Working together on a model](https://github.com/I2PM/alps.typescript.api/blob/main/docs/WORKING_TOGETHER.md) and
+  [Checking and simulating a model](https://github.com/I2PM/alps.typescript.api/blob/main/docs/CHECK_AND_SIMULATE.md).
+- `openDocument(location)` (Node.js) and `PassDocument.open(location)` open a model from where it is stored, and
+  `doc.save()` writes it back, but never over a change by someone else (`ConcurrentChangeError`);
+  `doc.mergeWithStored()` combines both versions. `doc.saveAs(location)` stores it elsewhere, `doc.hasUnsavedChanges`
+  tells whether there is something to save. `ModelLocation` stands for the place: files (`fileLocation`), servers, or
+  own kinds of storage by implementing it.
+- Models on a server, in Node.js and browsers: `openDocument("https://...")` and
+  `PassDocument.open(HttpLocation.at("https://..."))` work with triple stores that speak the SPARQL 1.1 Graph Store
+  Protocol (tested with Apache Jena Fuseki and Oxigraph) and with model files at any web address. `HttpLocation` takes
+  `Credentials` for servers with a login.
+- `PassMerge.threeWay(base, ours, theirs)`, a three-way merge of PASS models with conflicts (`VALUE`, `DELETED`,
+  `INVALID`), synchronous and in browsers too.
+- `RdfFormat.CANONICAL_TURTLE`, a Turtle form that every PASS library writes byte for byte the same (one statement per
+  line, sorted, fixed prefixes, blank node names from their content), for git diffs and merges; and
   `doc.contentHash()`, the SHA-256 of that form, synchronous and in browsers too. `saveDocument(doc, path, { format })`
   saves to a file in it, `doc.serialize(RdfFormat.CANONICAL_TURTLE)` gives the text. Refused (an error) for blank
   nodes that do not form trees and for language tags Turtle cannot write (such as `en_US`).
-- Saving in RDF/XML is refused, as by Jena, if an IRI or a literal contains a character XML 1.0 does not allow
-  (U+0000–U+0008, U+000B, U+000C, U+000E–U+001F, U+FFFE, U+FFFF); it was written into a file no XML parser reads.
-- New: the `alps` command line (package.json `bin`, Node.js only): `convert` between all formats including the
-  canonical one, and `hash`.
-- New: `PassMerge.threeWay(base, ours, theirs)`, a three-way merge of PASS models with conflicts (`VALUE`, `DELETED`,
-  `INVALID`), synchronous and in browsers too; and the command `alps merge`, usable as git's merge driver (see the
-  README).
-- New: `openDocument(location)` (Node.js) and `PassDocument.open(location)` open a model from where it is stored and
-  `doc.save()` writes it back, but never over a change by someone else (`ConcurrentChangeError`);
-  `doc.mergeWithStored()` combines both versions. `ModelLocation` stands for the place: files (`fileLocation`), servers, or own
-  kinds of storage by implementing it.
-- New: models on a server, in Node.js and browsers. `openDocument("https://...")` and
-  `PassDocument.open(HttpLocation.at("https://..."))` work with triple stores that speak the SPARQL 1.1 Graph Store
-  Protocol (tested with Apache Jena Fuseki and Oxigraph) and with model files at any web address; `HttpLocation` takes
-  `Credentials` for servers with a login.
-- Fix: from JSON-LD, values whose language tag is not well-formed BCP 47 (such as `x`, `i-klingon` or
-  `toolongprimarysubtag`) are dropped, as Jena's JSON-LD processor does; they were kept.
-- Fix: language tags keep their case where Jena keeps it: a tag Jena can neither parse nor format (such as `en_US`)
-  was lowercase; the parsers now get a data factory that keeps tags as written, and every tag is put in Jena's case
-  on loading (in `rawGraph`, `labels` and every format written).
-- Fix: XML literals (`rdf:parseType="Literal"`) are read as Jena reads them: taken from the source text (comments
-  and processing instructions kept), each element declaring only the namespaces it uses, never `xmlns=""`, attributes
-  sorted, escaped as Jena escapes them. They were kept as the RDF/XML parser wrote them.
+- The `alps` command line (package.json `bin`, Node.js only): `convert` between all formats including the canonical
+  one, `hash`, and `merge`, usable as git's merge driver (see the README).
+- `doc.elementById(id, Subject)` finds an element of a given kind by its ID, typed, without `as Subject`.
+- `priority` can be set on behaviors and transitions.
+
+Changed:
+
 - New layers and behaviors get a priority number, as the PASS tools write it: layers 1, 2, ... in the order they are
   created in a process model (the highest existing number + 1), behaviors 1. Validation no longer reports
-  `layer-priority` and `behavior-priority` for models built with the library. New: `priority` can be set on behaviors
-  and transitions.
+  `layer-priority` and `behavior-priority` for models built with the library.
+- Saving in RDF/XML is refused, as by Jena, if an IRI or a literal contains a character XML 1.0 does not allow
+  (U+0000–U+0008, U+000B, U+000C, U+000E–U+001F, U+FFFE, U+FFFF); it was written into a file no XML parser reads.
+
+Fixed:
+
+- `labels` was ordered by label text; it is ordered by language tag, as in Java and the other PASS libraries
+  (snapshots too). Which label `label` returns does not change.
+- Language tags keep their case where Jena keeps it: a tag Jena can neither parse nor format (such as `en_US`)
+  was lowercase; the parsers now get a data factory that keeps tags as written, and every tag is put in Jena's case
+  on loading (in `rawGraph`, `labels` and every format written).
+- From JSON-LD, values whose language tag is not well-formed BCP 47 (such as `x`, `i-klingon` or
+  `toolongprimarysubtag`) are dropped, as Jena's JSON-LD processor does; they were kept.
+- XML literals (`rdf:parseType="Literal"`) are read as Jena reads them: taken from the source text (comments
+  and processing instructions kept), each element declaring only the namespaces it uses, never `xmlns=""`, attributes
+  sorted, escaped as Jena escapes them. They were kept as the RDF/XML parser wrote them.
+- In RDF/XML, a text with a CDATA section lost everything but its last part.
+- RDF/XML that is cut off, or that has a `&` without a name and `;`, is refused as unreadable. It was read as far as it
+  went, without a message.
+
+Security (see [SECURITY.md](https://github.com/I2PM/alps.typescript.api/blob/main/SECURITY.md); the same in all
+PASS libraries):
+
+- JSON-LD that refers to an external context is refused by default, because loading it contacts an address the document
+  chooses. The load option `allowRemoteContexts: true` allows it.
+- Limits for files made to do harm: how much XML entities may add, how deep a document may be nested, and how many path
+  steps SiSi calculates (`SiSiSettings.maxPathSteps`). References to external or undefined XML entities make a document
+  unreadable. Before, a small file with entities in entities could use up the memory, and a deeply nested one could
+  take minutes.
+- The canonical form and the content hash ran out of stack for blank nodes nested thousands of levels deep.
+- SiSi ran out of stack for subjects that extend each other in a circle.
+- SiSi's CSV files: texts that a spreadsheet would run as a formula start with an apostrophe.
 
 ## 1.1.1 (2026-12-16)
 

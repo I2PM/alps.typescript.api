@@ -30,7 +30,7 @@ describe.skipIf(!SUITE)("conformance suite", () => {
     // a refused document has no canonical form
     expect(actual.has("canonical.ttl"), `${model}: canonical.ttl`)
       .toBe(existsSync(join(suite, "expected", model, "canonical.ttl")));
-  });
+  }, 60_000);   // models/hostile has some that take seconds
 
   const merges = SUITE && existsSync(join(suite, "merges")) ? readdirSync(join(suite, "merges")).sort() : [];
 

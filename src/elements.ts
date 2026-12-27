@@ -293,7 +293,7 @@ export class PassElement {
       const e = todo.shift()!;
       if (e.iri === this.iri || seen.has(e.iri)) continue;
       seen.set(e.iri, e);
-      todo.push(...e.containers);
+      for (const c of e.containers) todo.push(c);
     }
     return [...seen.values()];
   }

@@ -4,17 +4,19 @@
  */
 
 import { decodeSingleByte } from "./charsets.js";
+import { doctypeOf } from "./documentLimits.js";
 import { LoadIssue, LoadIssueKind } from "./issues.js";
 
 const RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
-const ENTITY = /<!ENTITY\s+[\w.-]+\s+(["'])(.*?)\1\s*>/gs;
+const ENTITY = /<!ENTITY[ \t-\r]+[^ \t-\r"'<>&;%]+[ \t-\r]+(?:"([^"]*)"|'([^']*)')[ \t-\r]*>/g;
 const XML_ENCODING = /^<\?xml[^>]*encoding\s*=\s*["']([\w.:-]+)["']/;
 
 // Java's names and aliases of the encodings it decodes differently from TextDecoder (lowercase)
 const UTF16_BE = new Set(["utf-16", "utf_16", "utf16", "unicode", "unicodebig", "utf-16be", "utf_16be", "x-utf-16be",
   "iso-10646-ucs-2", "unicodebigunmarked"]);
 const UTF16_LE = new Set(["utf-16le", "utf_16le", "x-utf-16le", "unicodelittleunmarked"]);
-const REFERENCE = /^#?[\w.:-]+$/;
+/** An entity or character reference; never reads further than its characters, so many & cannot make it slow. */
+const REFERENCE = /&#?[\w.:-]+;/y;
 /** Characters that are never allowed in an IRI (except brackets in an IPv6 host). */
 const FORBIDDEN = new Set(" \t\r\n[]{}|\\^`\"<>");
 
@@ -56,10 +58,11 @@ export function encode(iri: string): string {
   for (let i = 0; i < iri.length; i++) {
     const c = iri[i];
     if (c === "&") {
-      const semi = iri.indexOf(";", i);
-      if (semi > i && REFERENCE.test(iri.slice(i + 1, semi))) {
-        out += iri.slice(i, semi + 1); // &entity; or &#123;
-        i = semi;
+      REFERENCE.lastIndex = i;
+      const reference = REFERENCE.exec(iri);
+      if (reference) {
+        out += reference[0]; // &entity; or &#123;
+        i += reference[0].length - 1;
         continue;
       }
     }
@@ -94,14 +97,18 @@ export function scanRdfXml(text: string, repair: boolean): ScanResult {
     const valueStart = m.index! + m[0].length - 1 - m[3].length;
     spans.push([valueStart, valueStart + m[3].length, false]);
   }
-  for (const m of text.matchAll(ENTITY)) {
-    const valueStart = m.index! + m[0].lastIndexOf(m[2] + m[1]);
-    spans.push([valueStart, valueStart + m[2].length, true]);
+  // entity definitions count only in the document type declaration
+  const dtd = doctypeOf(text);
+  if (dtd) {
+    for (const m of text.slice(dtd.start, dtd.end).matchAll(ENTITY)) {
+      const value = m[1] ?? m[2];
+      const valueStart = dtd.start + m.index! + m[0].lastIndexOf(m[1] !== undefined ? '"' : "'") - value.length;
+      spans.push([valueStart, valueStart + value.length, true]);
+    }
   }
   spans.sort((a, b) => a[0] - b[0]);
 
-  const lineStarts = [0];
-  for (let i = 0; i < text.length; i++) if (text[i] === "\n") lineStarts.push(i + 1);
+  const lineStarts = lineStartsOf(text);
   const found = new Map<string, { line: number; repaired: string; count: number }>();
   let out = "";
   let pos = 0;
@@ -128,29 +135,6 @@ export function scanRdfXml(text: string, repair: boolean): ScanResult {
   return { text: repair ? out : text, issues };
 }
 
-/**
- * Replaces references to the document's own internal entities (`&sid;` after `<!ENTITY sid "...">`) by their values,
- * so that parsing does not depend on how an XML parser handles a DTD: the JavaScript parser, for example, does not
- * expand the character reference `&#37;` the IRI repair writes into entity values. Predefined entities (`&amp;` ...)
- * and character references outside entity values are left to the parser.
- */
-export function expandInternalEntities(text: string): string {
-  const doctype = /<!DOCTYPE[^[>]*\[(.*?)\]\s*>/s.exec(text);
-  if (!doctype) return text;
-  const entities = new Map<string, string>();
-  for (const m of doctype[1].matchAll(/<!ENTITY\s+([\w.-]+)\s+(["'])(.*?)\2\s*>/gs)) {
-    if (!entities.has(m[1])) entities.set(m[1], m[3].replace(/&#37;|&#x25;/gi, "%"));
-  }
-  if (!entities.size) return text;
-  const expand = (s: string, depth = 0): string => depth > 8 ? s
-    : s.replace(/&([\w.-]+);/g, (whole, name: string) => entities.has(name) ? expand(entities.get(name)!, depth + 1) : whole);
-  const end = doctype.index + doctype[0].length;
-  // the DTD becomes as many line breaks as it had, so line numbers stay the same
-  const lineBreaks = "\n".repeat(doctype[0].split("\n").length - 1);
-  return text.slice(0, doctype.index) + lineBreaks + text.slice(end).replace(/&([\w.-]+);/g,
-    (whole, name: string) => entities.has(name) ? expand(entities.get(name)!) : whole);
-}
-
 const IRI_KEYWORDS = new Set(["@id", "@type", "@base", "@vocab"]);
 const WALKED_KEYWORDS = new Set(["@list", "@set", "@graph", "@reverse", "@included", "@nest"]);
 
@@ -163,18 +147,41 @@ export function scanJsonLd(text: string, repair: boolean): ScanResult {
   const counts = new Map<string, number>();
   const repaired = walk(root, false, counts);
   const kind = repair ? LoadIssueKind.IRI_REPAIRED : LoadIssueKind.IRI_INVALID;
+  const lineStarts = lineStartsOf(text);
+  const offsets = firstOffsets(text, new Set([...counts.keys()].map((original) => JSON.stringify(original))));
   const issues = [...counts].map(([original, n]) => {
-    const at = text.indexOf(JSON.stringify(original));
-    const line = at < 0 ? 0 : text.slice(0, at).split("\n").length;
-    return new LoadIssue(kind, line, original, encode(original), n);
+    const at = offsets.get(JSON.stringify(original));
+    return new LoadIssue(kind, at === undefined ? 0 : lineOf(lineStarts, at), original, encode(original), n);
   });
   return { text: repair && issues.length ? JSON.stringify(repaired) : text, issues };
+}
+
+/**
+ * Where each of the JSON strings (with their quotes) occurs first in the text, as text.indexOf would find it, but in
+ * one pass for all of them, so a document with many invalid IRIs is not searched once for each.
+ */
+function firstOffsets(text: string, strings: ReadonlySet<string>): Map<string, number> {
+  const offsets = new Map<string, number>();
+  if (!strings.size) return offsets;
+  const lengths = new Set([...strings].map((s) => s.length));
+  let end = 0;   // after the quote that closes a string starting at `at`; the same from an escaped quote inside it
+  for (let at = text.indexOf('"'); at >= 0; at = text.indexOf('"', at + 1)) {
+    if (at + 1 >= end) {
+      end = at + 1;
+      while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+      end++;
+    }
+    if (!lengths.has(end - at)) continue;
+    const found = text.slice(at, end);
+    if (strings.has(found) && !offsets.has(found)) offsets.set(found, at);
+  }
+  return offsets;
 }
 
 function walk(element: unknown, inContext: boolean, counts: Map<string, number>): unknown {
   if (Array.isArray(element)) return element.map((e) => walk(e, inContext, counts));
   if (element === null || typeof element !== "object") return element;
-  const copy: Record<string, unknown> = {};
+  const copy = Object.create(null) as Record<string, unknown>;   // no inherited names: a key may be "constructor"
   for (const [key, value] of Object.entries(element as Record<string, unknown>)) {
     let newValue: unknown;
     if (IRI_KEYWORDS.has(key)) newValue = repairStrings(value, counts);
@@ -215,7 +222,15 @@ function ipv6HostRange(iri: string): [number, number] {
   return [0, 0];
 }
 
-function lineOf(lineStarts: number[], offset: number): number {
+/** The offsets at which the lines of a text start, for `lineOf`. */
+export function lineStartsOf(text: string): number[] {
+  const starts = [0];
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
+  return starts;
+}
+
+/** The line (1-based) of an offset. */
+export function lineOf(lineStarts: number[], offset: number): number {
   let lo = 0;
   let hi = lineStarts.length;
   while (lo < hi) {

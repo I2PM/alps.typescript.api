@@ -415,7 +415,7 @@ function reachable(start: State): Set<string> {
     if (seen.has(s.iri)) continue;
     seen.add(s.iri);
     for (const t of s.outgoingTransitions) if (t.target) todo.push(t.target);
-    todo.push(...s.innerStates); // entering a state enters the states nested in it
+    for (const inner of s.innerStates) todo.push(inner); // entering a state enters the states nested in it
   }
   return seen;
 }

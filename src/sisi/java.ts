@@ -4,7 +4,7 @@
  */
 
 const JAVA_WHITESPACE = /[ \t\n\x0b\f\r]+/g; // Java's \s
-const JAVA_DOUBLE = /^[+-]?(NaN|Infinity|(([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?))[fFdD]?$/;
+const JAVA_DOUBLE = /^[+-]?(NaN|Infinity|(([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?))[fFdD]?$/;
 
 /** String.trim(): removes characters up to U+0020 at both ends. */
 export function trim(s: string): string {

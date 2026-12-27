@@ -316,11 +316,13 @@ function inBrowser(): boolean {
 
 // ---------------------------------------------------------------- content
 
-/** The content hash; for a model that has none (see `contentHash`) the hash of the bytes. */
+/**
+ * The content hash; the hash of the bytes for a model that has none (see `contentHash`), and for one that cannot be
+ * read with the default options: the caller's options may allow it, or else reading it reports why.
+ */
 async function revisionOf(content: Uint8Array, format: RdfFormat, address: string): Promise<string> {
-  const doc = await parse(content, format, address);
   try {
-    return doc.contentHash();
+    return (await parse(content, format, address)).contentHash();
   } catch {
     return `bytes:${sha256Hex(content)}`;
   }

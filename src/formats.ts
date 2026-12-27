@@ -13,28 +13,43 @@ const XML_LITERAL = "http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral";
 /** The characters XML 1.0 does not allow (tab, line feed and carriage return are allowed). */
 const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/;
 
+/** Loads no context, so reading a document never contacts an address it names. */
+const NO_REMOTE_CONTEXTS = {
+  load: (address: string): Promise<never> => Promise.reject(new Error(`it refers to the external context <${address}>,`
+    + " which is only loaded with the option allowRemoteContexts")),
+};
+
 /**
  * Parses text in a format into quads. Rejects with the parser's error. For RDF/XML, `literalLines` receives the line
  * of the first invalid literal of each value: where its element is closed, as the reference names it.
  *
  * Language tags keep their case (see langTag.ts); XML literals of RDF/XML are given in Jena's canonical form, taken
  * from the source text (see xmlLiteral.ts).
+ *
+ * A context that JSON-LD only refers to (by address, or with `@import`) is refused, unless `remoteContexts` allows
+ * loading it.
  */
 export async function parseText(text: string, format: RdfFormat, baseIri: string,
-                                literalLines?: Map<string, number>): Promise<Quad[]> {
+                                literalLines?: Map<string, number>, remoteContexts = false): Promise<Quad[]> {
   if (format === RdfFormat.TURTLE || format === RdfFormat.CANONICAL_TURTLE || format === RdfFormat.N_TRIPLES) {
     return parseTriples(text, format, baseIri);
   }
   const prepared = format === RdfFormat.RDF_XML ? prepare(text) : undefined;
   const parser = prepared ? rdfXmlParser(baseIri, literalLines)
-    : new JsonLdParser({ baseIRI: baseIri, dataFactory: keepCaseFactory as never });
+    : new JsonLdParser({ baseIRI: baseIri, dataFactory: keepCaseFactory as never,
+      ...(remoteContexts ? {} : { documentLoader: NO_REMOTE_CONTEXTS }) });
   const quads: Quad[] = [];
   await new Promise<void>((resolve, reject) => {
     parser.on("data", (q: Quad) => quads.push(q));
     parser.on("error", reject);
     parser.on("end", () => resolve());
-    parser.write(prepared ? prepared.text : text);
-    parser.end();
+    parser.write(prepared ? prepared.text : text, (error) => {
+      if (error) return;   // told through the event
+      // the RDF/XML parser does not tell its XML parser where the text ends: without this, a document that is cut
+      // off, or has a & that swallows the rest, would be read as far as it goes
+      if (parser instanceof RdfXmlParser) (parser as unknown as XmlInternals).saxParser.close();
+      parser.end();
+    });
   });
   if (!prepared) return quads;
   return quads.map((q) => {
@@ -52,6 +67,20 @@ export function parseTriples(text: string, format: RdfFormat, baseIri: string): 
     format: format === RdfFormat.N_TRIPLES ? "application/n-triples" : "text/turtle" }).parse(text);
 }
 
+/** What the library uses of the RDF/XML parser's inside. */
+interface XmlInternals {
+  onTag(tag: XmlTag): void;
+  onText(text: string): void;
+  activeTagStack: { predicate?: unknown; childrenStringTags?: unknown; text?: string }[];
+  saxParser: {
+    line?: unknown;
+    close(): void;
+    on(event: "opentag", handler: (tag: XmlTag) => void): void;
+    on(event: "text" | "cdata", handler: (text: string) => void): void;
+  };
+}
+type XmlTag = { attributes: Record<string, { uri: string; local: string; value: string }> };
+
 /**
  * An RDF/XML parser that notes the XML parser's line when it gives an invalid literal: a literal's statement is given
  * when its element is closed, and the line is then that of the end tag.
@@ -60,8 +89,7 @@ function rdfXmlParser(baseIri: string, literalLines: Map<string, number> | undef
   const parser = new RdfXmlParser({ baseIRI: baseIri, trackPosition: true, dataFactory: keepCaseFactory as never });
   // the parser lowercases xml:lang values; a value whose toLowerCase() is itself keeps the tag as written (the parser
   // registered its tag handler with the XML parser, which keeps one handler per event)
-  type Tag = { attributes: Record<string, { uri: string; local: string; value: string }> };
-  const internals = parser as unknown as { onTag(tag: Tag): void; saxParser: { on(event: "opentag", handler: (tag: Tag) => void): void } };
+  const internals = parser as unknown as XmlInternals;
   internals.saxParser.on("opentag", (tag) => {
     for (const attribute of Object.values(tag.attributes)) {
       if (attribute.uri === "http://www.w3.org/XML/1998/namespace" && attribute.local === "lang" && attribute.value) {
@@ -70,8 +98,16 @@ function rdfXmlParser(baseIri: string, literalLines: Map<string, number> | undef
     }
     internals.onTag(tag);
   });
-  const sax = (parser as unknown as { saxParser?: { line?: unknown } }).saxParser;
-  if (!literalLines || !sax) return parser;
+  // a literal's text may come in parts, around CDATA sections; the parser would keep only the last one
+  const onText = (text: string) => {
+    const tag = internals.activeTagStack.at(-1);
+    if (tag?.predicate && !tag.childrenStringTags) tag.text = (tag.text ?? "") + text;
+    else internals.onText(text);
+  };
+  internals.saxParser.on("text", onText);
+  internals.saxParser.on("cdata", onText);
+  const sax = internals.saxParser;
+  if (!literalLines) return parser;
   const push = parser.push.bind(parser);
   parser.push = (chunk: unknown, encoding?: BufferEncoding): boolean => {
     try {

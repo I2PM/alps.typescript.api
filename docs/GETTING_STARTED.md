@@ -13,15 +13,22 @@ The same tutorial exists for the other PASS libraries, with the same model and t
 
 ## 1. Get the library
 
-You need Node.js 22.18 or later. Install the package from the
-[release](https://github.com/I2PM/alps.typescript.api/releases/tag/v1.1.1), as described in the
-[README](../README.md#installing):
+You need [Node.js](https://nodejs.org/) 22.18 or later; `node --version` shows yours. Open a terminal, make a new
+folder, and install the library from its [release](https://github.com/I2PM/alps.typescript.api/releases/tag/v1.2.0):
 
 ```sh
-npm install https://github.com/I2PM/alps.typescript.api/releases/download/v1.1.1/alps-typescript-api-1.1.1.tgz
+mkdir pass-tutorial
+cd pass-tutorial
+npm init -y
+npm pkg set type=module
+npm install https://github.com/I2PM/alps.typescript.api/releases/download/v1.2.0/alps-typescript-api-1.2.0.tgz
 ```
 
-Save the program as `getting-started.ts` in the same folder and run it. Node.js runs TypeScript files directly:
+(If Windows PowerShell does not allow `npm` to run, write `npm.cmd` instead. A warning of npm about install
+scripts is fine: the library does not need any.)
+
+Save the [program](../examples/getting-started.ts) as `getting-started.ts` in this folder and run it. Node.js runs
+TypeScript files directly:
 
 ```sh
 node getting-started.ts
@@ -33,12 +40,12 @@ program starts with:
 ```ts
 import { join } from "node:path";
 import {
-  loadDocument, saveDocument, PassDocument, StateKind, Subject, SubjectBehavior, Transition,
+  openDocument, saveDocument, PassDocument, StateKind, Subject, SubjectBehavior, Transition,
 } from "alps-typescript-api/node";
 ```
 
-and the code below runs in an `async` function with a `folder` for the files. In a browser, import from
-`alps-typescript-api` instead (see step 4).
+and the code below runs in an `async` function with a `folder` for the files (the current one). In a browser,
+import from `alps-typescript-api` instead (see step 4).
 
 ## 2. The parts of a PASS model
 
@@ -128,19 +135,20 @@ await saveDocument(doc, join(folder, "order-process.ttl"));     // the same mode
 
 The format is taken from the file extension: `.owl`, `.rdf` and `.xml` for RDF/XML, `.ttl` for Turtle, `.jsonld` for
 JSON-LD and `.nt` for N-Triples. The `.owl` file opens in the other PASS tools, such as the
-[Visio add-in](https://github.com/I2PM/ALPS-Visio-Add-In).
+[Visio add-in](https://github.com/MatthesElstermann/ALPS-Visio-Add-In).
 
-Saving and loading are asynchronous: `await` them. Everything else (creating, reading, editing, validating) is not.
+Saving and opening are asynchronous: `await` them. Everything else (creating, reading, editing, validating) is not.
 Without files, for example in a browser, `await doc.serialize(RdfFormat.TURTLE)` gives the text, and
 `await PassDocument.parse(text, { name: "model.owl" })` reads it.
 
-## 5. Load a model and read it
+## 5. Open a model and read it
 
-Loading works the same for any of the formats. This walks through every subject, its states and their transitions:
+`openDocument` reads any of the formats, and remembers where the model came from. This walks through every subject, its
+states and their transitions:
 
 <!-- snippet: read -->
 ```ts
-const loaded = await loadDocument(join(folder, "order-process.owl"));
+const loaded = await openDocument(join(folder, "order-process.owl"));
 for (const m of loaded.processModels) {
   for (const subject of m.subjects) {
     console.log(`Subject ${subject.label ?? "?"}` + (subject.isStartSubject ? " (start subject)" : ""));
@@ -238,7 +246,7 @@ and validate automatically on loading or saving; the [README](../README.md#quick
 ## 8. Change the model
 
 Now connect the new state: the transition `OrderReceived` leads to it instead, and a new transition leads on to
-sending the delivery. Then validate again and save:
+sending the delivery. Then validate again and save. `save()` writes the model back to the file it was opened from:
 
 <!-- snippet: fix -->
 ```ts
@@ -248,7 +256,7 @@ orderReceived.target = checkStock;
 shopSbd.createTransition("StockChecked", checkStock, sendDeliveryState);
 report = loaded.validate();
 console.log(`conforms: ${report.conforms}, issues: ${report.issues.length}`);
-await saveDocument(loaded, join(folder, "order-process.owl"));
+await loaded.save();      // back to the file it was opened from
 ```
 
 ```text
@@ -330,13 +338,13 @@ Shop: AwaitOrder -> CheckStock -> SendDelivery -> Done
 
 ## Where to go next
 
-- **Your own models.** Load a model from the Visio add-in or another PASS tool with `await loadDocument(path)` and
+- **[Working together on a model](WORKING_TOGETHER.md)**: several people change one model without losing anything; with
+  git, and on a server.
+- **[Checking and simulating a model](CHECK_AND_SIMULATE.md)**: what is wrong with a model from another tool, and how
+  long the process takes.
+- **Your own models.** Open a model from the Visio add-in or another PASS tool with `await openDocument(path)` and
   print it as in step 5. Models with several layers, extensions and interface subjects are described in the
   [README](../README.md#features).
 - **Everything else in a model.** Properties without a typed getter, such as SimpleSim values or the 2D layout, are
   read and written by IRI: `state.value(Alps.hasSimpleSimDurationMeanValue)`, `state.setValue(...)`,
   `subject.related(...)`. See the [README](../README.md#quick-start).
-- **Simulation and the model check.** `sisi.runSisi(model)` computes times, chances and costs (SimpleSim), and
-  `sisi.modelCheck(model)` runs the model check of the Visio add-in, see the [README](../README.md#features).
-- **Files from other tools.** Invalid IRIs and values are repaired or kept and reported, see the
-  [README](../README.md#features).

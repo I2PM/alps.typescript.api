@@ -169,8 +169,10 @@ function bool(b: boolean): string {
 }
 
 function csv(s: string | undefined): string {
-  if (s === undefined) return "";
-  if (s.includes(";") || s.includes('"') || s.includes("\n")) return '"' + s.replaceAll('"', '""') + '"';
+  if (!s) return "";
+  // a spreadsheet would run a text that starts like this as a formula; the apostrophe makes it a text
+  if ("=+-@\t\r".includes(s[0])) s = "'" + s;
+  if (/[;"\n\r]/.test(s)) return '"' + s.replaceAll('"', '""') + '"';
   return s;
 }
 

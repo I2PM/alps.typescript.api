@@ -11,7 +11,7 @@
  * The RDF/XML parser keeps an XML literal as written (with needless declarations such as `xmlns=""`) and drops its
  * comments, so the literals are taken from the source text: `prepare` replaces the content of each one with a
  * placeholder before the text is parsed, and `resolve` gives the canonical form for a placeholder the parser returns.
- * A literal the scan cannot read (an entity it does not know, for example) is left to the parser.
+ * A literal the scan cannot read is left to the parser. The text has no DTD: documentLimits.ts replaced its entities.
  */
 
 const RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -21,8 +21,29 @@ const XML_NS = "http://www.w3.org/XML/1998/namespace";
 const MARK = "\uE000";
 const MARK_END = "\uE001";
 
-type Scope = Map<string, string>;
-type Entities = Map<string, string>;
+/**
+ * Namespaces by prefix, on top of those of the elements around. Looking through the elements around (at most 100, see
+ * documentLimits.ts) instead of copying their namespaces keeps documents with many namespaces fast.
+ */
+class Scope {
+  private readonly own: Map<string, string>;
+
+  constructor(private readonly around: Scope | undefined, declared: Iterable<[string, string]> = []) {
+    this.own = new Map(declared);
+  }
+
+  get(prefix: string): string | undefined {
+    for (let s: Scope | undefined = this; s; s = s.around) {
+      const ns = s.own.get(prefix);
+      if (ns !== undefined) return ns;
+    }
+    return undefined;
+  }
+
+  set(prefix: string, ns: string): void {
+    this.own.set(prefix, ns);
+  }
+}
 
 /** RDF/XML text with the content of its XML literals replaced by placeholders, and their canonical forms. */
 export interface PreparedXml {
@@ -37,8 +58,7 @@ export interface PreparedXml {
 export function prepare(text: string): PreparedXml {
   let out = "";
   const literals: string[] = [];
-  const entities: Entities = new Map();
-  const scopes: Scope[] = [defaultScope()];
+  const scopes: Scope[] = [new Scope(undefined, [["xml", XML_NS]])];
   let copied = 0;   // text before this offset is in `out`
   let i = 0;
   for (;;) {
@@ -59,21 +79,18 @@ export function prepare(text: string): PreparedXml {
       if (e < 0) break;
       i += e + 3;
     } else if (rest.startsWith("<!")) {
-      const len = doctype(rest, entities);
-      if (len === undefined) break;
-      i += len;
+      break;   // not well-formed here: the parser says so
     } else if (rest.startsWith("</")) {
       scopes.pop();
       if (!scopes.length) break;
       i += 2;
     } else {
-      const tag = startTag(rest, "raw");
+      const tag = startTag(rest, false);
       if (!tag) break;
       const [len, name, rawAttributes, empty] = tag;
       // values with references the scan does not know stay as written
-      const attributes = rawAttributes.map(([key, value]) => [key, unescape(value, entities) ?? value] as [string, string]);
-      const scope = new Map(scopes[scopes.length - 1] ?? []);
-      declare(attributes, scope);
+      const attributes = rawAttributes.map(([key, value]) => [key, unescape(value) ?? value] as [string, string]);
+      const scope = declare(attributes, scopes[scopes.length - 1]);
       const literal = attributes.some(([key, value]) => localOf(key) === "parseType" && value === "Literal"
         && prefixOf(key) !== "" && scope.get(prefixOf(key)) === RDF_NS);
       const contentStart = i + len;
@@ -91,7 +108,7 @@ export function prepare(text: string): PreparedXml {
         [contentEnd, after] = found;
       }
       const content = text.slice(contentStart, contentEnd);
-      const canonical = canonicalize(content, scope, entities);
+      const canonical = canonicalize(content, scope);
       if (canonical !== undefined) {
         const placeholder = `${MARK}${literals.length}${MARK_END}${"\n".repeat(content.split("\n").length - 1)}`;
         literals.push(canonical);
@@ -120,63 +137,17 @@ export function resolve(value: string, prepared: PreparedXml): string | undefine
   return prepared.literals[Number(number)];
 }
 
-/** The namespaces in scope everywhere: only `xml`. */
-function defaultScope(): Scope {
-  return new Map([["xml", XML_NS]]);
-}
-
-/** Adds the namespace declarations among attributes to a scope. */
-function declare(attributes: [string, string][], scope: Scope): void {
+/** The scope of an element: the namespace declarations among its attributes, on top of those around it. */
+function declare(attributes: [string, string][], around: Scope): Scope {
+  const declared: [string, string][] = [];
   for (const [key, value] of attributes) {
-    if (key === "xmlns") scope.set("", value);
-    else if (key.startsWith("xmlns:")) scope.set(key.slice(6), value);
+    if (key === "xmlns") declared.push(["", value]);
+    else if (key.startsWith("xmlns:")) declared.push([key.slice(6), value]);
   }
+  return declared.length ? new Scope(around, declared) : around;
 }
 
 const isAsciiWhitespace = (c: string | undefined) => c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f";
-
-/**
- * A `<!DOCTYPE ...>` (or another declaration) at the start of `s`: its length; the internal entities it declares
- * are added to `entities` (those whose value is plain text).
- */
-function doctype(s: string, entities: Entities): number | undefined {
-  let i = 2;
-  let quote: string | undefined;
-  let subset = false;
-  for (; i < s.length; i++) {
-    const c = s[i];
-    if (quote !== undefined) {
-      if (c === quote) quote = undefined;
-    } else if ((c === '"' || c === "'") && !subset) quote = c;
-    else if (c === "[") subset = true;
-    else if (c === "]") subset = false;
-    else if (c === ">" && !subset) break;
-  }
-  if (i >= s.length) return undefined;
-  const declaration = s.slice(0, i);
-  let from = 0;
-  for (;;) {
-    const k = declaration.indexOf("<!ENTITY", from);
-    if (k < 0) break;
-    const at = k + "<!ENTITY".length;
-    from = at;
-    const rest = declaration.slice(at).trimStart();
-    if (rest.startsWith("%")) continue;   // a parameter entity
-    const nameEnd = rest.search(/\s/u);
-    if (nameEnd < 0) return undefined;
-    const name = rest.slice(0, nameEnd);
-    const value = rest.slice(nameEnd).trimStart();
-    const q = value[0];
-    if (q !== '"' && q !== "'") continue;
-    const close = value.indexOf(q, 1);
-    if (close < 0) continue;
-    // character references are replaced where the entity is declared; values with markup or other references are
-    // not read (the parser then gives the literal)
-    const text = unescape(value.slice(1, close), new Map());
-    if (text !== undefined && !text.includes("<") && !text.includes("&") && !entities.has(name)) entities.set(name, text);
-  }
-  return i + 1;
-}
 
 /** From the start of an element's content: where the content ends and where its end tag ends. */
 function elementEnd(text: string, from: number): [number, number] | undefined {
@@ -207,7 +178,7 @@ function elementEnd(text: string, from: number): [number, number] | undefined {
       depth--;
       i = end;
     } else {
-      const tag = startTag(rest, "raw");
+      const tag = startTag(rest, false);
       if (!tag) return undefined;
       if (!tag[3]) depth++;
       i += tag[0];
@@ -224,7 +195,7 @@ interface Element {
 }
 
 /** The canonical form of XML from the source text, given the namespaces in scope where it starts; undefined if it cannot be read. */
-function canonicalize(source: string, topScope: Scope, entities: Entities): string | undefined {
+function canonicalize(source: string, topScope: Scope): string | undefined {
   // the line breaks of the source as an XML parser reads them
   const xml = source.includes("\r") ? source.replaceAll("\r\n", "\n").replaceAll("\r", "\n") : source;
   let out = "";
@@ -262,31 +233,30 @@ function canonicalize(source: string, topScope: Scope, entities: Entities): stri
     } else if (rest.startsWith("<!")) {
       return undefined;
     } else if (rest.startsWith("<")) {
-      const tag = startTag(rest, entities);
+      const tag = startTag(rest, true);
       if (!tag) return undefined;
       const [len, name, attributes, empty] = tag;
       i += len;
       const parent = stack[stack.length - 1];
       const element: Element = {
         name,
-        inScope: new Map(parent ? parent.inScope : topScope),
-        rendered: new Map(parent ? parent.rendered : []),
+        inScope: declare(attributes, parent ? parent.inScope : topScope),
+        rendered: new Scope(parent?.rendered),
       };
-      declare(attributes, element.inScope);
       // the namespaces the element visibly uses: its own, and those of its prefixed attributes
-      const used = [prefixOf(name)];
+      const used = new Set([prefixOf(name)]);
       const plain: [string, string, string][] = [];   // namespace, qualified name, value
       for (const [key, value] of attributes) {
         if (key === "xmlns" || key.startsWith("xmlns:")) continue;
         const prefix = prefixOf(key);
         const ns = prefix === "" ? "" : element.inScope.get(prefix) ?? "";
-        if (prefix !== "" && !used.includes(prefix)) used.push(prefix);
+        if (prefix !== "") used.add(prefix);
         plain.push([ns, key, value]);
       }
       // declared where first used, the default namespace first, then by prefix; an empty default namespace is
       // never written (Jena), though it counts as declared
       out += "<" + name;
-      for (const prefix of used.sort(compare)) {
+      for (const prefix of [...used].sort(compare)) {
         const ns = element.inScope.get(prefix) ?? "";
         if (ns === (element.rendered.get(prefix) ?? "")) continue;
         element.rendered.set(prefix, ns);
@@ -300,7 +270,7 @@ function canonicalize(source: string, topScope: Scope, entities: Entities): stri
     } else {
       let end = rest.indexOf("<");
       if (end < 0) end = rest.length;
-      const text = unescape(rest.slice(0, end), entities);
+      const text = unescape(rest.slice(0, end));
       if (text === undefined) return undefined;
       out += escapeText(text);
       i += end;
@@ -326,10 +296,10 @@ function localOf(name: string): string {
 
 /**
  * A start tag at the start of `s`: its length, name, attributes and whether it is empty. Attribute values are
- * normalized as an XML parser does (white space characters become spaces), and unescaped with the document's
- * entities unless `values` is "raw".
+ * normalized as an XML parser does (white space characters become spaces), and with `unescaped` their references
+ * are replaced.
  */
-function startTag(s: string, values: Entities | "raw"): [number, string, [string, string][], boolean] | undefined {
+function startTag(s: string, unescaped: boolean): [number, string, [string, string][], boolean] | undefined {
   let i = 1;
   const nameLength = s.slice(i).search(/[\s>/]/u);
   if (nameLength < 0) return undefined;
@@ -353,14 +323,15 @@ function startTag(s: string, values: Entities | "raw"): [number, string, [string
     const close = s.indexOf(q, j + 1);
     if (close < 0) return undefined;
     const raw = s.slice(j + 1, close).replace(/[\t\n\r]/g, " ");
-    const value = values === "raw" ? raw : unescape(raw, values);
+    const value = unescaped ? unescape(raw) : raw;
     if (value === undefined) return undefined;
     attributes.push([key, value]);
     i = close + 1;
   }
 }
 
-function unescape(s: string, entities: Entities): string | undefined {
+/** Text with its character and predefined entity references replaced; undefined if it has others. */
+function unescape(s: string): string | undefined {
   if (!s.includes("&")) return s;
   let out = "";
   let rest = s;
@@ -378,17 +349,12 @@ function unescape(s: string, entities: Entities): string | undefined {
       case "quot": out += '"'; break;
       case "apos": out += "'"; break;
       default:
-        if (entity.startsWith("#")) {
-          const digits = entity.startsWith("#x") ? entity.slice(2) : entity.slice(1);
-          if (!(entity.startsWith("#x") ? /^[0-9A-Fa-f]+$/ : /^[0-9]+$/).test(digits)) return undefined;
-          const code = parseInt(digits, entity.startsWith("#x") ? 16 : 10);
-          if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return undefined;
-          out += String.fromCodePoint(code);
-        } else {
-          const text = entities.get(entity);
-          if (text === undefined) return undefined;
-          out += text;
-        }
+        if (!entity.startsWith("#")) return undefined;
+        const digits = entity.startsWith("#x") ? entity.slice(2) : entity.slice(1);
+        if (!(entity.startsWith("#x") ? /^[0-9A-Fa-f]+$/ : /^[0-9]+$/).test(digits)) return undefined;
+        const code = parseInt(digits, entity.startsWith("#x") ? 16 : 10);
+        if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return undefined;
+        out += String.fromCodePoint(code);
     }
     rest = rest.slice(semi + 1);
   }

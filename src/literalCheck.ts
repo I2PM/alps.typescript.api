@@ -4,6 +4,7 @@
  */
 
 import type { Literal, Quad } from "n3";
+import { lineOf, lineStartsOf } from "./iriRepair.js";
 import { LoadIssue, LoadIssueKind } from "./issues.js";
 import { jenaLocalName } from "./jenaIri.js";
 
@@ -105,8 +106,13 @@ export function checkLiterals(quads: Iterable<Quad>, sourceText: string | undefi
     }
     entry.count++;
   }
+  let lineStarts: number[] | undefined;
+  const searched = (value: string): number => {
+    const at = sourceText && value ? sourceText.indexOf(value) : -1;
+    return at < 0 ? 0 : lineOf(lineStarts ??= lineStartsOf(sourceText!), at);
+  };
   const issues = [...found.values()].map((f) => new LoadIssue(LoadIssueKind.LITERAL_INVALID,
-    literalLines?.get(f.value) ?? lineOf(sourceText, f.value),
+    literalLines?.get(f.value) ?? searched(f.value),
     f.value, "", f.count, `for ${shortName(f.datatype)} in ${f.property} of ${f.element}`));
   issues.sort((a, b) => (a.line || 1e9) - (b.line || 1e9) || (a.original < b.original ? -1 : a.original > b.original ? 1 : 0));
   return issues;
@@ -114,11 +120,4 @@ export function checkLiterals(quads: Iterable<Quad>, sourceText: string | undefi
 
 function shortName(datatype: string): string {
   return datatype.startsWith(XSD) ? "xsd:" + datatype.slice(XSD.length) : `<${datatype}>`;
-}
-
-
-function lineOf(text: string | undefined, value: string): number {
-  if (!text || !value) return 0;
-  const at = text.indexOf(value);
-  return at < 0 ? 0 : text.slice(0, at).split("\n").length;
 }

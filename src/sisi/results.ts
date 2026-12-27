@@ -14,13 +14,23 @@ export class SiSiSettings {
   readonly useAbsoluteMinMax: boolean;
   /** Report a subject whose chances to reach an end state add up to less. */
   readonly warningLevelForPathChances: number;
+  /**
+   * How many steps (states as visited on one path) all paths of a run may have together. Their number can double with
+   * every choice, so without a limit a small model could use up the memory; a behavior beyond the limit is reported
+   * and not simulated.
+   */
+  readonly maxPathSteps: number;
+
+  /** The default of maxPathSteps; the largest real models known need about 16,000 at depth 5. */
+  static readonly DEFAULT_MAX_PATH_STEPS = 200_000;
 
   constructor(values: Partial<Pick<SiSiSettings, "maxRecursionDepth" | "sigmasForMinMax" | "useAbsoluteMinMax"
-    | "warningLevelForPathChances">> = {}) {
+    | "warningLevelForPathChances" | "maxPathSteps">> = {}) {
     this.maxRecursionDepth = values.maxRecursionDepth ?? 3;
     this.sigmasForMinMax = values.sigmasForMinMax ?? 6;
     this.useAbsoluteMinMax = values.useAbsoluteMinMax ?? true;
     this.warningLevelForPathChances = values.warningLevelForPathChances ?? 0.9;
+    this.maxPathSteps = values.maxPathSteps ?? SiSiSettings.DEFAULT_MAX_PATH_STEPS;
     Object.freeze(this);
   }
 
@@ -39,6 +49,11 @@ export class SiSiSettings {
 
   withAbsoluteMinMax(absolute: boolean): SiSiSettings {
     return new SiSiSettings({ ...this, useAbsoluteMinMax: absolute });
+  }
+
+  /** These settings with another limit of path steps; more need more memory. */
+  withMaxPathSteps(steps: number): SiSiSettings {
+    return new SiSiSettings({ ...this, maxPathSteps: steps });
   }
 }
 

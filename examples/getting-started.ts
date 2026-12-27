@@ -5,7 +5,7 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  loadDocument, saveDocument, PassDocument, StateKind, Subject, SubjectBehavior, Transition,
+  openDocument, saveDocument, PassDocument, StateKind, Subject, SubjectBehavior, Transition,
 } from "alps-typescript-api/node";
 
 export async function main(folder: string): Promise<void> {
@@ -51,7 +51,7 @@ export async function main(folder: string): Promise<void> {
   // [/save]
 
   // [read]
-  const loaded = await loadDocument(join(folder, "order-process.owl"));
+  const loaded = await openDocument(join(folder, "order-process.owl"));
   for (const m of loaded.processModels) {
     for (const subject of m.subjects) {
       console.log(`Subject ${subject.label ?? "?"}` + (subject.isStartSubject ? " (start subject)" : ""));
@@ -97,7 +97,7 @@ export async function main(folder: string): Promise<void> {
   shopSbd.createTransition("StockChecked", checkStock, sendDeliveryState);
   report = loaded.validate();
   console.log(`conforms: ${report.conforms}, issues: ${report.issues.length}`);
-  await saveDocument(loaded, join(folder, "order-process.owl"));
+  await loaded.save();      // back to the file it was opened from
   // [/fix]
 
   // [snapshot]

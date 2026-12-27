@@ -116,15 +116,31 @@ function blankNodeNames(statements: Quad[]): Map<string, string> {
   const names = new Map<string, string>();
   if (!blank.size) return names;
 
-  const content = new Map<string, string>();
-  for (const b of blank) contentOf(b, outgoing, content, new Set());
-
-  // First the blank nodes that hang on nothing or on an IRI, then, level by level, those below named ones.
+  // First the blank nodes that hang on nothing or on an IRI, then, level by level, those below them. As each is the
+  // object of at most one statement, this finds every blank node once, except those on a cycle.
+  const levels: string[][] = [];
   let level = [...blank].filter((b) => incoming.get(b)?.subject.termType !== "BlankNode");
-  if (!level.length) throw refused("blank nodes that can reach themselves");
+  let reached = 0;
   while (level.length) {
-    const byKey = new Map<string, string[]>();
+    levels.push(level);
+    reached += level.length;
+    const next: string[] = [];
     for (const b of level) {
+      for (const s of outgoing.get(b) ?? []) if (s.object.termType === "BlankNode") next.push(s.object.value);
+    }
+    level = next;
+  }
+  if (reached !== blank.size) throw refused("blank nodes that can reach themselves");
+
+  // from the innermost level outwards, without recursion: nesting may be deeper than the stack
+  const content = new Map<string, string>();
+  for (let i = levels.length - 1; i >= 0; i--) {
+    for (const b of levels[i]) content.set(b, contentOf(b, outgoing, content));
+  }
+
+  for (const named of levels) {
+    const byKey = new Map<string, string[]>();
+    for (const b of named) {
       const s = incoming.get(b);
       const key = s === undefined ? content.get(b)!
         : sha256Hex(`${term(s.subject, names)} ${iri(s.predicate.value)} ${content.get(b)!}`);
@@ -135,31 +151,19 @@ function blankNodeNames(statements: Quad[]): Map<string, string> {
     for (const [key, group] of byKey) {
       group.forEach((b, i) => names.set(b, "b" + key.slice(0, 16) + (i === 0 ? "" : `_${i + 1}`)));
     }
-    const next: string[] = [];
-    for (const b of level) {
-      for (const s of outgoing.get(b) ?? []) if (s.object.termType === "BlankNode") next.push(s.object.value);
-    }
-    level = next;
   }
-  if (names.size !== blank.size) throw refused("blank nodes that can reach themselves");
   return names;
 }
 
-function contentOf(b: string, outgoing: Map<string, Quad[]>, content: Map<string, string>, path: Set<string>): string {
-  const known = content.get(b);
-  if (known !== undefined) return known;
-  if (path.has(b)) throw refused("blank nodes that can reach themselves");
-  path.add(b);
+/** The content hash of a blank node, once those of the blank nodes below it are known. */
+function contentOf(b: string, outgoing: Map<string, Quad[]>, content: Map<string, string>): string {
   const lines: string[] = [];
   for (const s of outgoing.get(b) ?? []) {
     const o = s.object;
-    const object = o.termType === "BlankNode" ? "_:" + contentOf(o.value, outgoing, content, path) : term(o, new Map());
+    const object = o.termType === "BlankNode" ? "_:" + content.get(o.value)! : term(o, new Map());
     lines.push(`${iri(s.predicate.value)} ${object}\n`);
   }
-  path.delete(b);
-  const result = sha256Hex(lines.sort(compare).join(""));
-  content.set(b, result);
-  return result;
+  return sha256Hex(lines.sort(compare).join(""));
 }
 
 // ---------------------------------------------------------------- terms

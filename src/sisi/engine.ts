@@ -391,6 +391,8 @@ class PathTree {
   private ownCategoryDuration: Distribution | undefined;
   private macroRun: SubjectRun | undefined;
   private macroCalled = false;
+  /** The number of steps from the start of the path to this one, including those of the calling macro states. */
+  readonly length: number;
 
   constructor(
     readonly run: SubjectRun,
@@ -399,7 +401,9 @@ class PathTree {
     readonly state: StateSnapshot,
     readonly input: TransitionSnapshot | undefined,
     public chance: number,
-  ) {}
+  ) {
+    this.length = (parent === undefined ? run.simulation.callerPathLength : parent.length) + 1;
+  }
 
   static newRoot(run: SubjectRun, start: StateSnapshot): PathTree {
     return new PathTree(run, undefined, start, undefined, 1.0);
@@ -432,6 +436,7 @@ class PathTree {
 
   /** Builds this path and everything after it; false if it leads nowhere. */
   initialize(): boolean {
+    this.sim().countPathStep(this.length);
     if (this.occurrences(this.state) > this.run.settings.maxRecursionDepth) {
       // visited too often on this branch without reaching an end: the branch ends here
       this.cutOffByRecursionDepth = true;
@@ -975,7 +980,7 @@ class PathTree {
       this.categoryKey = this.sim().categoryKeyOf(state);
       if (state.macroBehavior !== undefined) {
         this.macroCalled = true;
-        this.macroRun = run.macro(state.macroBehavior, state);
+        this.macroRun = run.macro(state.macroBehavior, state, this.length);
         if (this.macroRun !== undefined) {
           if (this.macroRun.root !== undefined) {
             this.internalDuration.add(this.macroRun.root.overall);
@@ -1546,6 +1551,8 @@ class SubjectRun {
   readonly settings: SiSiSettings;
   root: PathTree | undefined;
   rootValid = false;
+  /** The paths exceeded the limits (see SiSiSettings.maxPathSteps): not simulated, and reported as such. */
+  private tooManyPaths = false;
   startState: StateSnapshot | undefined;
   readonly extendingSubjects: SubjectRun[] = [];
   private readonly entryStateExtensions: StateSnapshot[] = [];
@@ -1596,7 +1603,29 @@ class SubjectRun {
       this.finding(Severity.WARNING, undefined, `Warning! No Start State found in SBD of: ${this.name}`);
       return;
     }
-    this.root = PathTree.newRoot(this, this.startState);
+    try {
+      this.buildPaths(this.startState);
+    } catch (e) {
+      if (!(e instanceof TooManyPathsError)) throw e;
+      this.tooManyPaths = true;
+      this.root = undefined;
+      this.rootValid = false;
+      this.additionalEntryPaths.length = 0;
+      this.responseObjects.clear();
+      this.firstSendPaths.clear();
+      this.triggerPaths.clear();
+      this.finding(Severity.ERROR, undefined, `The behavior of ${this.name} is not simulated: ${e.message}. Fewer`
+        + " choices in a row, or a smaller recursion depth, reduce the paths.");
+      return;
+    }
+    this.compareMessagesSentInSidAndSbd();
+    this.tryToCalculateAllResponsePaths();
+    this.tryToCalculateAllFirstSendPaths();
+    this.tryToCalculateAllTriggerPaths(undefined);
+  }
+
+  private buildPaths(startState: StateSnapshot): void {
+    this.root = PathTree.newRoot(this, startState);
     this.rootValid = this.root.initialize();
     if (!this.rootValid) {
       this.finding(Severity.ERROR, undefined, `Could not find a route to an end state in SBD of: ${this.name}`);
@@ -1606,10 +1635,6 @@ class SubjectRun {
       this.runtimeClear = false;
     }
     this.createAdditionalEntryPaths();
-    this.compareMessagesSentInSidAndSbd();
-    this.tryToCalculateAllResponsePaths();
-    this.tryToCalculateAllFirstSendPaths();
-    this.tryToCalculateAllTriggerPaths(undefined);
   }
 
   private findStartState(): StateSnapshot | undefined {
@@ -1772,7 +1797,9 @@ class SubjectRun {
 
   // ------------------------------------------------------------------ what this subject answers
 
-  responseObject(sender: string, inquiry: string, response: string): ResponseObject | undefined {
+  /** `asked`: the subjects asked already, as subjects can extend each other in a circle. */
+  responseObject(sender: string, inquiry: string, response: string, asked = new Set<SubjectRun>()): ResponseObject | undefined {
+    asked.add(this);
     let found: ResponseObject | undefined;
     const bySubject = this.responseObjects.get(sender);
     if (bySubject !== undefined) {
@@ -1780,8 +1807,8 @@ class SubjectRun {
       if (byInquiry !== undefined) found = byInquiry.get(response);
     } else {
       for (const e of this.extendingSubjects) {
-        if (e === this) continue;
-        found = e.responseObject(sender, inquiry, response);
+        if (asked.has(e)) continue;
+        found = e.responseObject(sender, inquiry, response, asked);
         if (found !== undefined) break;
       }
     }
@@ -1798,7 +1825,9 @@ class SubjectRun {
     return found;
   }
 
-  firstSendObject(receiver: string, message: string): ResponseObject | undefined {
+  /** `asked`: the subjects asked already, as subjects can extend each other in a circle. */
+  firstSendObject(receiver: string, message: string, asked = new Set<SubjectRun>()): ResponseObject | undefined {
+    asked.add(this);
     let result: ResponseObject | undefined;
     const byMessage = this.firstSendPaths.get(receiver);
     if (byMessage !== undefined) {
@@ -1809,8 +1838,8 @@ class SubjectRun {
       result.responseMessage = message;
     } else {
       for (const e of this.extendingSubjects) {
-        if (e === this) continue;
-        result = e.firstSendObject(receiver, message);
+        if (asked.has(e)) continue;
+        result = e.firstSendObject(receiver, message, asked);
         if (result !== undefined) break;
       }
     }
@@ -1977,7 +2006,7 @@ class SubjectRun {
       for (const r of [...byReceiver.values()]) {
         const previous = r.averageDuration.mean;
         r.tryToCalculateChanceAndTime();
-        if (previous !== r.averageDuration.mean) {
+        if (!Object.is(previous, r.averageDuration.mean)) {
           const target = this.simulation.subject(r.targetSubject);
           if (target !== undefined && target !== this) {
             target.waitingUntilActivation.known = false;
@@ -1996,7 +2025,7 @@ class SubjectRun {
           for (const r of [...byTriggered.values()]) {
             const previous = r.averageDuration.mean;
             r.tryToCalculateChanceAndTime();
-            if (previous !== r.averageDuration.mean) {
+            if (!Object.is(previous, r.averageDuration.mean)) {
               const target = this.simulation.subject(r.targetSubject);
               if (target !== undefined && target.usingTrigger) {
                 if (triggeredSubjects === undefined) triggeredSubjects = [];
@@ -2091,7 +2120,7 @@ class SubjectRun {
 
   /** Every state and transition should lie on a valid path; group states are containers and do not count. */
   checkAllStatesAndTransitionsInAPath(): void {
-    if (this.behavior === undefined) return;
+    if (this.behavior === undefined || this.tooManyPaths) return;
     const inTree = new Set<string>([...this.visitedTransitions, ...this.statesInTree]);
     for (const p of this.additionalEntryPaths) collectStates(p, inTree);
     for (const s of this.behavior.states) {
@@ -2114,8 +2143,8 @@ class SubjectRun {
     this.simulation.report(severity, this.name, element === undefined ? this.iri : element.iri, message);
   }
 
-  macro(macroBehavior: SubjectBehaviorSnapshot, caller: StateSnapshot): SubjectRun | undefined {
-    return this.simulation.macro(macroBehavior, this, caller);
+  macro(macroBehavior: SubjectBehaviorSnapshot, caller: StateSnapshot, pathLength: number): SubjectRun | undefined {
+    return this.simulation.macro(macroBehavior, this, caller, pathLength);
   }
 
   result(): SubjectResult {
@@ -2213,9 +2242,19 @@ function addCategoryTime(groups: Map<string, Distribution[]>, names: Map<string,
   else if (elementType === "ReceiveState") g[3].add(time);
 }
 
+/** How many steps one path may have; the calculation follows a path recursively. */
+const MAXIMUM_PATH_LENGTH = 500;
+
+/** Thrown while building a behavior's paths when they exceed the limits. */
+class TooManyPathsError extends Error {}
+
 /** One SiSi run over a process model: sets up the subjects, recalculates them until all times are known, reports. */
 export class Simulation {
   errorReportRun = false;
+  /** The steps of all paths built so far. */
+  private pathSteps = 0;
+  /** While a macro is set up: the length of the path to the state calling it. */
+  callerPathLength = 0;
   /** The findings, each once (the first time it is found decides its section). */
   private readonly findings = new Map<string, Finding>();
   /** The section findings go to: the phase of the run. */
@@ -2465,6 +2504,15 @@ export class Simulation {
     });
   }
 
+  /** Counts a step of a path, `length` steps from its start. */
+  countPathStep(length: number): void {
+    if (length > MAXIMUM_PATH_LENGTH) throw new TooManyPathsError(`a path has more than ${MAXIMUM_PATH_LENGTH} steps`);
+    if (this.pathSteps >= this.settings.maxPathSteps) {
+      throw new TooManyPathsError(`the paths of the model have more than ${this.settings.maxPathSteps} steps in total`);
+    }
+    this.pathSteps++;
+  }
+
   transmissionTime(messageName: string): Distribution | undefined {
     return this.transmissionTimes.get(messageName);
   }
@@ -2480,7 +2528,8 @@ export class Simulation {
   }
 
   /** The run of a macro behavior, set up once; undefined for a macro that (indirectly) calls itself. */
-  macro(macro: SubjectBehaviorSnapshot, caller: SubjectRun, callingState: StateSnapshot): SubjectRun | undefined {
+  macro(macro: SubjectBehaviorSnapshot, caller: SubjectRun, callingState: StateSnapshot,
+    pathLength: number): SubjectRun | undefined {
     const done = this.macros.get(macro.iri);
     if (done !== undefined) return done;
     const ofSubject = this.runsByBehavior.get(macro.iri);
@@ -2492,7 +2541,10 @@ export class Simulation {
     }
     this.macrosInProgress.add(macro.iri);
     const run = new MacroRun(macro, this);
+    const outer = this.callerPathLength;
+    this.callerPathLength = pathLength;
     run.initializeSubject();
+    this.callerPathLength = outer;
     this.macrosInProgress.delete(macro.iri);
     this.macros.set(macro.iri, run);
     this.macroRuns.push(run);
