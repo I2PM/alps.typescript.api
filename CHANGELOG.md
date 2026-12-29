@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Fixed:
+
+- A behavior that is listed both in an extension and in the subject it extends (as the Visio add-in writes it, for tools
+  that only know standard PASS) belongs to the extension. So far `behavior.subject` gave whichever subject came first by
+  IRI. The extended subject still lists the behavior; validation, `matchingSends`/`matchingReceives` and `setMessage`
+  accept both subjects.
+- SiSi notes guard behaviors that belong to a subject directly, as in standard PASS without layers, and warns that the
+  calculated times are debatable then, as it does for guard extensions.
+- SiSi no longer reports a message as never sent or received in the SBD if an extension sorted after its subject, or a
+  guard, a macro or a further behavior of the subject itself sends or receives it.
+
 ## 1.2.0 (2026-12-27)
 
 Working together on models: `openDocument` and `doc.save()` work with files and with models on a server and never

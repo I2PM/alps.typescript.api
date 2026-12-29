@@ -349,19 +349,19 @@ class Validator {
     const transitions = this.doc.elements(Transition);
     const sends = transitions.filter((t) => t.kind === TransitionKind.SEND);
     const receives = transitions.filter((t) => t.kind === TransitionKind.RECEIVE);
-    const sent = sends.map(communication).filter((c): c is Communication => !!c);
-    const received = receives.map(communication).filter((c): c is Communication => !!c);
+    const sent = sends.flatMap(communications);
+    const received = receives.flatMap(communications);
 
     for (const t of sends) {
       const c = communication(t);
-      if (c && c.partner.behaviors.length && !matches(c.partner, c.subject, c.message, received)) {
+      if (c && c.partner.behaviors.length && !matched(t, received)) {
         this.report(Check.INTERACTION, "send-without-receive", Severity.WARNING, t, `sends ${describe(c.message)} to`
           + ` ${describe(c.partner)}, whose behaviors never receive it from ${describe(c.subject)}`);
       }
     }
     for (const t of receives) {
       const c = communication(t);
-      if (c && c.partner.behaviors.length && !matches(c.partner, c.subject, c.message, sent)) {
+      if (c && c.partner.behaviors.length && !matched(t, sent)) {
         this.report(Check.INTERACTION, "receive-without-send", Severity.WARNING, t, `receives ${describe(c.message)} from`
           + ` ${describe(c.partner)}, whose behaviors never send it to ${describe(c.subject)}`);
       }
@@ -425,6 +425,19 @@ function communication(t: Transition): Communication | undefined {
   const partner = t.partner;
   const message = t.messageType;
   return subject && partner && message ? { subject, partner, message } : undefined;
+}
+
+/** The same for every subject that lists the behavior: an extension and the subject it extends may both do. */
+function communications(t: Transition): Communication[] {
+  const partner = t.partner;
+  const message = t.messageType;
+  if (!partner || !message) return [];
+  return (t.behavior?._owners() ?? []).map((subject) => ({ subject, partner, message }));
+}
+
+/** Whether the partner of a transition has a transition for the same message with one of the transition's subjects. */
+function matched(t: Transition, list: Communication[]): boolean {
+  return communications(t).some((c) => matches(c.partner, c.subject, c.message, list));
 }
 
 function matches(subject: Subject, partner: Subject, message: MessageSpecification, communications: Communication[]): boolean {

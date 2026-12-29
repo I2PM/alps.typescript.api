@@ -5,7 +5,7 @@
  * The structure and the order of all calculations follow the Java and Python ports, so all give the same numbers.
  */
 
-import { StateKind, SubjectKind, TransitionKind } from "../elements.js";
+import { BehaviorKind, StateKind, SubjectKind, TransitionKind } from "../elements.js";
 import type {
   ElementSnapshot,
   MessageSpecificationSnapshot,
@@ -1726,9 +1726,9 @@ class SubjectRun {
       .map((x) => nameOf(x.messageType)));
     const receivedInSid = new Set(this.subject.incomingMessageExchanges.filter((x) => x.messageType !== undefined)
       .map((x) => nameOf(x.messageType)));
-    const sentInSbd = new Set<string>();
-    const receivedInSbd = new Set<string>();
-    this.collectMessagesInSbd(sentInSbd, receivedInSbd, new Set());
+    const sentInSbd = new Set(this.messagesSentInSbd);
+    const receivedInSbd = new Set(this.messagesReceivedInSbd);
+    this.collectMessages(this.behavior, sentInSbd, receivedInSbd, new Set());
     for (const m of sentInSid) {
       if (!sentInSbd.has(m)) {
         this.finding(Severity.WARNING, undefined, `The message > ${m} < is defined to be send in the SID but never`
@@ -1743,12 +1743,21 @@ class SubjectRun {
     }
   }
 
-  private collectMessagesInSbd(sent: Set<string>, received: Set<string>, seen: Set<SubjectRun>): void {
+  /**
+   * The messages sent and received in the behaviors of this subject except the simulated one (guards and macros, for
+   * example) and in those of the subjects extending it, read from the model: they may not be simulated yet, or never.
+   */
+  private collectMessages(simulated: SubjectBehaviorSnapshot | undefined, sent: Set<string>, received: Set<string>, seen: Set<SubjectRun>): void {
     if (seen.has(this)) return;
     seen.add(this);
-    for (const e of this.extendingSubjects) e.collectMessagesInSbd(sent, received, seen);
-    for (const m of this.messagesSentInSbd) sent.add(m);
-    for (const m of this.messagesReceivedInSbd) received.add(m);
+    for (const b of this.subject?.behaviors ?? []) {
+      if (b === simulated) continue;
+      for (const t of b.transitions) {
+        if (t.isSend) sent.add(nameOf(t.messageType));
+        if (t.isReceive) received.add(nameOf(t.messageType));
+      }
+    }
+    for (const e of this.extendingSubjects) e.collectMessages(undefined, sent, received, seen);
   }
 
   // ------------------------------------------------------------------ registering paths
@@ -2357,6 +2366,14 @@ export class Simulation {
         s.finding(Severity.NOTE, undefined, `Note: ${s.name} is an extension behavior. It is checked from all its`
           + " entry points (state extensions with outgoing transitions), but its runtime is not"
           + " meaningful. For a simulation, change the base behavior instead.");
+      }
+      if (s.subject.kind === SubjectKind.GUARD_EXTENSION) continue;
+      for (const b of s.subject.behaviors) {
+        // guards of a guard extension are reported there, even if the extended subject lists them too
+        if (b.kind !== BehaviorKind.GUARD || b.subject !== s.subject) continue;
+        guardFound = true;
+        s.finding(Severity.NOTE, undefined, `Note: ${nameOf(b)} is a guard behavior of ${s.name}. Its runtime is not part`
+          + " of the runtime of the subject.");
       }
     }
     if (guardFound) {

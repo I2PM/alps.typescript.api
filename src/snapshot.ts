@@ -205,8 +205,10 @@ export class SubjectSnapshot extends ElementSnapshot {
 export class SubjectBehaviorSnapshot extends ElementSnapshot {
   readonly kind: BehaviorKind;
   readonly priority: number | undefined;
-  /** The subject the behavior belongs to. */
+  /** The subject the behavior belongs to (the extension, if the subject it extends lists the behavior too). */
   readonly subject: SubjectSnapshot | undefined;
+  /** @internal All subjects that list the behavior: an extension and the subject it extends may both do. */
+  readonly _owners: readonly SubjectSnapshot[] = [];
   readonly states: readonly StateSnapshot[] = [];
   readonly transitions: readonly TransitionSnapshot[] = [];
   /** Where an instance of the behavior starts. */
@@ -389,10 +391,10 @@ export class ProcessSnapshot {
   }
 
   private counterparts(t: TransitionSnapshot, kind: (t: TransitionSnapshot) => boolean): TransitionSnapshot[] {
-    const own = t.behavior?.subject;
-    if (!t.partner || !t.messageType || !own) return [];
+    const own = t.behavior?._owners;
+    if (!t.partner || !t.messageType || !own?.length) return [];
     return t.partner.behaviors.flatMap((b) => b.transitions.filter((other) => kind(other)
-      && other.messageType === t.messageType && (!other.partner || same(other.partner, own))));
+      && other.messageType === t.messageType && (!other.partner || own.some((s) => same(other.partner!, s)))));
   }
 
   toString(): string {
@@ -467,6 +469,7 @@ class Builder {
       if (!snap) continue;
       link(snap, {
         subject: one(b.subject, this.subjects),
+        _owners: all(b._owners(), this.subjects),
         states: all(b.states, this.states),
         transitions: all(b.transitions, this.transitions),
         initialState: one(b.initialState, this.states),

@@ -617,6 +617,12 @@ export class Subject extends PassElement {
   }
 }
 
+function isExtension(s: Subject): boolean {
+  const kind = s.kind;
+  return kind === SubjectKind.EXTENSION || kind === SubjectKind.GUARD_EXTENSION || kind === SubjectKind.MACRO_EXTENSION
+    || !!s.extendedSubject;
+}
+
 export class SubjectBehavior extends PassElement {
   get kind(): BehaviorKind {
     const kind = this._kind(KIND_CLASSES.behavior, BehaviorKind.OTHER);
@@ -624,9 +630,23 @@ export class SubjectBehavior extends PassElement {
     return kind;
   }
 
+  /**
+   * The subject this behavior belongs to. Tools also list the behavior of an extension in the subject it extends, for
+   * tools that only know standard PASS: it belongs to the extension then.
+   */
   get subject(): Subject | undefined {
+    const owners = this._owners();
+    if (owners.length < 2) return owners[0];
+    const extended = owners.map((s) => [s, s.extendedSubject] as const).filter(([s, e]) => e && !e.equals(s)).map(([, e]) => e!);
+    let outermost = owners.filter((s) => !extended.some((e) => e.equals(s)));
+    if (!outermost.length) outermost = owners; // subjects extending each other
+    return outermost.find(isExtension) ?? outermost[0];
+  }
+
+  /** @internal All subjects that list this behavior: an extension and the subject it extends may both do. */
+  _owners(): Subject[] {
     return union(this._objects(SP.belongsTo, Subject), this._subjectsWith(SP.containsBehavior, Subject),
-      this._subjectsWith(SP.containsBaseBehavior, Subject))[0];
+      this._subjectsWith(SP.containsBaseBehavior, Subject));
   }
 
   /** hasPriorityNumber. New behaviors get 1, as the PASS tools write it. */
@@ -828,6 +848,10 @@ export class TransitionCondition extends PassElement {
   }
 }
 
+function findExchange(sender: Subject, receiver: Subject, message: MessageSpecification): MessageExchange | undefined {
+  return sender.outgoingMessageExchanges.find((e) => e.receiver?.equals(receiver) && e.messageType?.equals(message));
+}
+
 export class Transition extends PassElement {
   get kind(): TransitionKind {
     return this._kind(KIND_CLASSES.transition, TransitionKind.OTHER);
@@ -907,11 +931,15 @@ export class Transition extends PassElement {
     const condition = this._conditionOfType(send ? SP.SendTransitionCondition : SP.ReceiveTransitionCondition);
     condition._setLink(send ? SP.requiresSendingOfMessage : SP.requiresReceptionOfMessage, message);
     condition._setLink(send ? SP.requiresMessageSentTo : SP.requiresMessageSentFrom, partner);
-    const own = this.behavior?.subject;
+    const behavior = this.behavior;
+    const own = behavior?.subject;
     let exchange: MessageExchange | undefined;
-    if (own && partner && message) {
-      const [sender, receiver] = send ? [own, partner] : [partner, own];
-      exchange = this._findOrCreateExchange(sender, receiver, message);
+    if (behavior && own && partner && message) {
+      // a message exchange of another subject listing the behavior (the extended one) serves as well
+      for (const s of [own, ...behavior._owners()]) {
+        exchange ??= send ? findExchange(s, partner, message) : findExchange(partner, s, message);
+      }
+      exchange ??= send ? this._createExchange(own, partner, message) : this._createExchange(partner, own, message);
     }
     condition._setLink(SP.requiresPerformedMessageExchange, exchange);
   }
@@ -935,10 +963,7 @@ export class Transition extends PassElement {
     return this.document._view(condition.iri);
   }
 
-  private _findOrCreateExchange(sender: Subject, receiver: Subject, message: MessageSpecification): MessageExchange {
-    for (const e of sender.outgoingMessageExchanges) {
-      if (e.receiver?.equals(receiver) && e.messageType?.equals(message)) return e;
-    }
+  private _createExchange(sender: Subject, receiver: Subject, message: MessageSpecification): MessageExchange {
     // create it where the sending subject lives, preferring its layer over the whole model
     const containers = [...sender.containers].sort((a, b) => Number(!(a instanceof ModelLayer)) - Number(!(b instanceof ModelLayer)));
     const home = containers.find((c): c is InteractionContainer => c instanceof InteractionContainer);

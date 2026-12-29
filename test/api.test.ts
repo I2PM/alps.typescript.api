@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { loadDocument } from "../src/node.js";
 import { jsonString } from "../src/sisi/modelCheck.js";
 import {
+  BehaviorKind,
   InvalidIriError,
   IriHandling,
   LayerKind,
@@ -18,7 +19,9 @@ import {
   StateKind,
   Subject,
   SubjectBehavior,
+  SubjectKind,
   Transition,
+  TransitionSnapshot,
   UnreadableDocumentError,
   setLogger,
   sisi,
@@ -425,5 +428,31 @@ describe("incremental inference", () => {
     const expected = new Set(fresh.getQuads(null, null, null, null).map(key));
     expect(actual.size).toBe(expected.size);
     for (const k of expected) expect(actual.has(k), k).toBe(true);
+  });
+});
+
+describe("behaviors listed twice", () => {
+  // sorted before and after the shop
+  it.each(["A_Guard", "Z_Guard"])("belong to the extension %s", (name) => {
+    const model = PassDocument.create("http://example.org/twice").createProcessModel("M");
+    const customer = model.createSubject("Customer");
+    const shop = model.createSubject("Shop");
+    const order = model.createMessageSpecification("Order");
+    const c = customer.createBaseBehavior("SBD_Customer");
+    c.createTransition("Send", c.createState("C1", StateKind.SEND), c.createState("C2", StateKind.DO)).setMessage(shop, order);
+    const guard = model.createSubject(name, SubjectKind.GUARD_EXTENSION);
+    guard.extendedSubject = shop;
+    const behavior = guard.createBehavior("SBD_Guard", BehaviorKind.GUARD);
+    shop.addRelated(StandardPass.containsBehavior, behavior);
+    expect(behavior.subject?.id).toBe(name);
+    expect(shop.behaviors.map((b) => b.id)).toEqual(["SBD_Guard"]);
+
+    const receive = behavior.createTransition("Receive", behavior.createState("G1", StateKind.RECEIVE), behavior.createState("G2", StateKind.DO));
+    receive.setMessage(customer, order);
+    expect(model.messageExchanges.length).toBe(1); // the exchange with the shop serves the guard too
+    const snap = model.snapshot();
+    const send = snap.matchingSends(snap.element(receive.iri) as TransitionSnapshot);
+    expect(send.map((t) => t.id)).toEqual(["Send"]);
+    expect(snap.matchingReceives(send[0]!).map((t) => t.id)).toEqual(["Receive"]);
   });
 });
