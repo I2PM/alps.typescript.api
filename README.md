@@ -7,7 +7,7 @@ counterpart of [alps.java.api](https://github.com/I2PM/alps.java.api) and
 [alps.python.api](https://github.com/I2PM/alps.python.api), built on [N3.js](https://github.com/rdfjs/N3.js).
 
 > **Version 1.2.0**, the counterpart of alps.java.api 1.2.0 (named after Standard PASS 1.1.0, which it implements
-> together with ALPS 0.9.0). It offers everything the Java library does: loading, inference, typed views, editing,
+> together with ALPS 0.9.0 (unreleased changes: 0.9.1)). It offers everything the Java library does: loading, inference, typed views, editing,
 > saving, merging, models on servers, validation, snapshots, and SiSi with its model check. All give exactly the Java
 > library's results, on every model of the shared conformance suite (in Node and in a browser) and on 30 real models,
 > and statement for statement when editing. Within version 1, everything except `sisi` keeps its compatibility: minor
@@ -109,7 +109,7 @@ Names follow TypeScript conventions (getters `subject.baseBehavior`, `state.outg
 - Load RDF/XML, JSON-LD, Turtle and N-Triples; RDF/XML and JSON-LD are told apart by content. Save in any of them.
 - Typed views for process models, layers, subjects, behaviors, states, transitions, conditions, message
   specifications and message exchanges, with kinds (enums) instead of a class per ontology class.
-- Reading through inference over the Standard PASS 1.1.0 and ALPS 0.9.0 ontologies (class and property
+- Reading through inference over the Standard PASS 1.1.0 and ALPS 0.9.1 ontologies (class and property
   hierarchies, inverse properties), so links read from both ends.
 - Editing that keeps the model consistent and writes what the PASS tools write; cascading delete.
 - Tolerant loading: invalid IRIs are repaired the same way as in Java and Python and reported, or refused with

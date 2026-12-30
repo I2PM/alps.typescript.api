@@ -205,7 +205,7 @@ class Validator {
     for (const q of this.raw.getQuads(null, namedNode(RDF_TYPE), null, null)) {
       if (q.subject.termType !== "NamedNode" || !inPassNamespace(q.object) || DEFINED_CLASSES.has(q.object.value)) continue;
       this.report(Check.STRUCTURE, "unknown-class", Severity.WARNING, q.subject.value, `${this.describeIri(q.subject.value)}:`
-        + ` is typed ${jenaLocalName(q.object.value)}, which Standard PASS 1.1.0 and ALPS 0.9.0 do not define (in the`
+        + ` is typed ${jenaLocalName(q.object.value)}, which Standard PASS 1.1.0 and ALPS 0.9.1 do not define (in the`
         + ` namespace <${jenaNamespace(q.object.value)}>)`);
     }
   }
