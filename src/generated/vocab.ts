@@ -804,16 +804,16 @@ export const Alps = {
   /** `SystemInterfaceSubject` */
   SystemInterfaceSubject: "http://www.imi.kit.edu/abstract-pass-ont#SystemInterfaceSubject",
 
-  /** A MUST-COME-BEFORE B AND IF A THAN B MUST COME An abstract transition Arc, that denotes that a target state must also be visited IF the origin State was executed. */
+  /** IF A THEN B MUST COME An abstract transition arc that denotes that the target state or state group must also be visited IF the origin state or state group was executed. */
   TriggerDoTransition: "http://www.imi.kit.edu/abstract-pass-ont#TriggerDoTransition",
 
   /** Declarative (ALPS) POL transition with the meaning of a TriggerTransitionType, applied to the lifecycle of the object: if the object was in the source state, it must also reach the target state; be... */
   TriggerPOLTransition: "http://www.imi.kit.edu/abstract-pass-ont#TriggerPOLTransition",
 
-  /** A MUST-COME-BEFORE B AND IF A THAN B MUST COME An abstract receive transition arc, that denotes that a target state must also be visited IF the origin State was executed. */
+  /** IF A THEN B MUST COME An abstract receive transition arc that denotes that the target state or state group must also be visited IF the origin state or state group was executed. */
   TriggerReceiveTransition: "http://www.imi.kit.edu/abstract-pass-ont#TriggerReceiveTransition",
 
-  /** A MUST-COME-BEFORE B AND IF A THAN B MUST COME An abstract send transition arc, that denotes that a target state must also be visited IF the origin State was executed. */
+  /** IF A THEN B MUST COME An abstract send transition arc that denotes that the target state or state group must also be visited IF the origin state or state group was executed. */
   TriggerSendTransition: "http://www.imi.kit.edu/abstract-pass-ont#TriggerSendTransition",
 
   /** `TriggerTransitionType` */
@@ -891,6 +891,9 @@ export const Alps = {
 
   /** `abstractLayerDataPropertie` */
   abstractLayerDataPropertie: "http://www.imi.kit.edu/abstract-pass-ont#abstractLayerDataPropertie",
+
+  /** Denotes whether an implementing model may add guards that can interrupt the implementation of this state, behavior or subject. */
+  additionalGuardsAllowed: "http://www.imi.kit.edu/abstract-pass-ont#additionalGuardsAllowed",
 
   /** `ALPSDataProperty` */
   ALPSDataProperty: "http://www.imi.kit.edu/abstract-pass-ont#ALPSDataProperty",
