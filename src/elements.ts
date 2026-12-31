@@ -279,6 +279,11 @@ export class PassElement {
     return Number.isSafeInteger(n) && n >= -(2 ** 31) && n < 2 ** 31 ? n : undefined;
   }
 
+  /** @internal Whether the value is `*`, with white space around it as for a number. */
+  _isUnlimited(prop: string): boolean {
+    return this._string(prop)?.trim() === "*";
+  }
+
   /** @internal */
   _kind<K>(table: readonly (readonly [K, string])[], fallback: K): K {
     for (const [kind, type] of table) if (this._is(type)) return kind;

@@ -126,6 +126,7 @@ export function validate(doc: PassDocument, options: ValidationOptions): Validat
     if (options.checks.has(Check.STRUCTURE)) {
       v.structure();
       v.unknownClasses();
+      v.ignoredNumbers();
     }
     if (options.checks.has(Check.CONTRADICTIONS)) v.contradictions();
     if (options.checks.has(Check.LINK_TYPES)) v.linkTypes();
@@ -208,6 +209,39 @@ class Validator {
         + ` is typed ${jenaLocalName(q.object.value)}, which Standard PASS 1.1.0 and ALPS 0.9.1 do not define (in the`
         + ` namespace <${jenaNamespace(q.object.value)}>)`);
     }
+  }
+
+  /**
+   * Values that should be a number but are read as none, so that nobody loses a priority without noticing. The Visio
+   * stencils write `*` for "unlimited", which is fine as a maximum or an upper bound.
+   */
+  ignoredNumbers(): void {
+    for (const e of this.doc.elements()) {
+      if (e instanceof ModelLayer || e instanceof SubjectBehavior || e instanceof Transition) {
+        this.checkNumber(e, StandardPass.hasPriorityNumber, false);
+      } else if (e instanceof Subject) {
+        this.checkNumber(e, StandardPass.hasMaximumSubjectInstanceRestriction, true);
+      } else if (e instanceof TransitionCondition) {
+        this.checkNumber(e, StandardPass.hasMultiSendLowerBound, false);
+        this.checkNumber(e, StandardPass.hasMultiSendUpperBound, true);
+        this.checkNumber(e, StandardPass.hasMultiReceiveLowerBound, false);
+        this.checkNumber(e, StandardPass.hasMultiReceiveUpperBound, true);
+      }
+    }
+  }
+
+  private checkNumber(e: PassElement, property: string, unlimitedAllowed: boolean): void {
+    if (e._integer(property) !== undefined || (unlimitedAllowed && e._isUnlimited(property))) return;
+    const text = e._string(property);
+    let value = `"${text}"`;
+    if (text === undefined) { // no literal: a link, or nothing at all
+      const links = this.graph.getObjects(e.node, namedNode(property), null);
+      if (links.length === 0) return;
+      const iri = links.filter((o) => o.termType === "NamedNode").map((o) => o.value).sort()[0]; // by UTF-16 code units
+      value = iri === undefined ? "a blank node" : `<${iri}>`;
+    }
+    this.report(Check.STRUCTURE, "ignored-number", Severity.WARNING, e, `${jenaLocalName(property)} is ignored: ${value} is`
+      + " not a whole number in the digits 0-9 that fits into 32 bits");
   }
 
   // ---------------------------------------------------------------- CONTRADICTIONS
