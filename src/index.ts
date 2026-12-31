@@ -63,3 +63,4 @@ export { ConcurrentChangeError, type ModelLocation, type StoredModel } from "./l
 export { MergeConflict, MergeConflictKind, MergeResult, PassMerge } from "./merge.js";
 export { setLogger, type Logger } from "./logging.js";
 export * as sisi from "./sisi/index.js";
+export * as verification from "./verification/index.js";

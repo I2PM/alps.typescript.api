@@ -4,6 +4,9 @@
 
 Added:
 
+- `verification` (experimental, like the Java module alps-verification 0.1.0-SNAPSHOT it follows): checks whether a model
+  keeps the rules of the abstract model it implements. `verification.verify`, `verifyAll` and `choose`, in open world or
+  strict mode, with a report as text and JSON. Results and texts are those of Java.
 - The ALPS ontology has the property `additionalGuardsAllowed` (true or false, default true) for states, behaviors and
   subjects: with false, a specification forbids an implementing model to add guards that can interrupt them. The
   constant is `Alps.additionalGuardsAllowed`.

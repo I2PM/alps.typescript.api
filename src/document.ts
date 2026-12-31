@@ -195,6 +195,14 @@ export class PassDocument {
     return PassDocument.fromQuads(quads, RdfFormat.N_TRIPLES, text, text, new Map(), [], {}, "", baseIri);
   }
 
+  /**
+   * @internal A document with other statements and the same base IRI, as if they had been written as N-Triples and
+   * loaded again, but without logging its load issues (for the verification's combined models).
+   */
+  _withStatements(statements: Quad[]): PassDocument {
+    return PassDocument.fromQuads(statements, RdfFormat.N_TRIPLES, "", "", new Map(), [], { _quiet: true }, "", this.baseIri);
+  }
+
   /** The document of parsed statements; the rest of `parse`. */
   private static fromQuads(quads: Quad[], format: RdfFormat, source: string, text: string,
                            literalLines: Map<string, number>, issues: LoadIssue[], options: ParseOptions, name: string,

@@ -10,8 +10,8 @@ counterpart of [alps.java.api](https://github.com/I2PM/alps.java.api) and
 > together with ALPS 0.9.0 (unreleased changes: 0.9.1)). It offers everything the Java library does: loading, inference, typed views, editing,
 > saving, merging, models on servers, validation, snapshots, and SiSi with its model check. All give exactly the Java
 > library's results, on every model of the shared conformance suite (in Node and in a browser) and on 30 real models,
-> and statement for statement when editing. Within version 1, everything except `sisi` keeps its compatibility: minor
-> versions only add. SiSi is experimental, like its Java port, and may still change. See
+> and statement for statement when editing. Within version 1, everything except `sisi` and `verification` keeps its compatibility: minor
+> versions only add. These two are experimental, like their Java counterparts, and may still change. See
 > [CHANGELOG.md](CHANGELOG.md).
 
 **New to the library?** Three tutorials, 10 to 15 minutes each:
@@ -298,6 +298,29 @@ conflicted; the file holds the merged model with both values and lists the confl
 any tool, save, and `git add` it. Merge buttons on GitHub or GitLab do not run merge drivers: merge such branches
 locally. The rules are specified in alps.conformance's
 [FORMAT.md](https://github.com/I2PM/alps.conformance/blob/main/FORMAT.md), the same in every PASS library.
+
+## Verification: does a model keep the rules of its specification?
+
+Experimental, like the Java module it follows (alps-verification, 0.1.0-SNAPSHOT). It checks whether a model keeps the
+rules of the abstract model (the specification) it implements:
+
+```ts
+import { PassDocument, verification } from "alps-typescript-api";
+
+const spec = verification.choose(await PassDocument.parse(specificationText));   // name the model if there are several
+const impl = verification.choose(await PassDocument.parse(implementationText));
+const report = verification.verify(spec, impl);          // or with verification.Mode.STRICT
+console.log(report.toString());                          // or report.toJson(), report.result, report.findings
+```
+
+What implements what is taken only from `abstract-pass-ont:implements` (messages also from `rdfs:subClassOf`), never
+guessed from names. Every finding names its rule (such as `B5`), the elements in both models and, for behavior, an
+example run. The result is `valid`, `not valid` or `not fully checked`; it is never `valid` if something was skipped.
+A link to something that is in neither model gives a warning or "not checked", with `Mode.STRICT` an error.
+`verification.verifyAll` checks against several specifications, which may implement each other. All extension layers
+apply together; the last argument of both functions names layers to leave out. There is no command line for it.
+`test/verification.test.ts` compares results and report texts with Java's on all cases in the folder `verification` of
+the conformance suite.
 
 ## Same results as the other libraries
 
